@@ -46,6 +46,10 @@ locals {
     split("/", scaleway_function.functions["amapola-distribution"].id),
     1,
   )
+  sendmail_function_id = element(
+    split("/", scaleway_function.functions["amapola-sendmail"].id),
+    1,
+  )
 }
 
 resource "scaleway_function_namespace" "this" {
@@ -98,11 +102,19 @@ resource "scaleway_dataorchestrator_workflow" "distribution" {
   # function by ID and region, so the placeholders are replaced at plan time.
   workflow_dsl = replace(
     replace(
-      file("${path.module}/workflows/amapola-distribution.yaml"),
-      "__FUNCTION_ID__",
-      local.distribution_function_id,
+      replace(
+        replace(
+          file("${path.module}/workflows/amapola-distribution.yaml"),
+          "__FUNCTION_ID__",
+          local.distribution_function_id,
+        ),
+        "__FUNCTION_REGION__",
+        var.region,
+      ),
+      "__SENDMAIL_FUNCTION_ID__",
+      local.sendmail_function_id,
     ),
-    "__FUNCTION_REGION__",
+    "__SENDMAIL_FUNCTION_REGION__",
     var.region,
   )
 }

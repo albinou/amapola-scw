@@ -310,9 +310,9 @@ token setup is needed (see [Private invocation](#private-invocation)).
 ## Data Orchestrator workflow
 
 `infra/workflows/amapola-distribution.yaml` defines a Data Orchestrator
-workflow that calls the function and returns its result. It is managed by the
-`scaleway_dataorchestrator_workflow.distribution` resource, so it is created by
-`make apply`:
+workflow that calls both functions and returns the distribution result. It is
+managed by the `scaleway_dataorchestrator_workflow.distribution` resource, so
+it is created by `make apply`:
 
 ```yaml
 do:
@@ -324,6 +324,9 @@ do:
               id: "__FUNCTION_ID__"
               region: "__FUNCTION_REGION__"
               method: GET
+              # TEST OVERRIDE: remove to go back to "today"
+              query:
+                date: "2026-12-09"
       catch:
         errors:
           with:
@@ -333,23 +336,106 @@ do:
           - noDistribution:
               set:
                 events: []
+
+  - routeDistribution:
+      switch:
+        - hasDistribution:
+            when: .events | length > 0
+            then: sendDistributionEmail
+        - default:
+            then: sendNoDistributionEmail
+
+  - sendDistributionEmail:
+      call: serverless_function
+      with:
+        id: "__SENDMAIL_FUNCTION_ID__"
+        region: "__SENDMAIL_FUNCTION_REGION__"
+        method: POST
+        body:
+          from: amapola@example.org
+          to: recipient@example.org
+          # whole ${ } expression — DOR does not interpolate ${...} embedded
+          # inside a larger string
+          subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
+          body: "${ .events[0] ... }"   # date/heure + contenu du panier
+      output:
+        as: '$input + { email: . }'
+      then: done
+
+  - sendNoDistributionEmail:
+      call: serverless_function
+      with:
+        id: "__SENDMAIL_FUNCTION_ID__"
+        region: "__SENDMAIL_FUNCTION_REGION__"
+        method: POST
+        body:
+          from: amapola@example.org
+          to: recipient@example.org
+          subject: "AMAPOLA – Pas de distribution"
+          body: "Aucune distribution n'est prévue aujourd'hui."
+      output:
+        as: '$input + { email: . }'
+      then: done
+
+  - done:
+      set:
+        status: done
 ```
 
-- **No `date` parameter.** The function resolves "today" in `Europe/Paris`
-  itself, which is DST-correct. Computing the date in the DSL would use UTC and
-  be wrong between midnight and 01:00/02:00 Paris time.
-- **404 is caught.** Most days have no distribution, so the call would otherwise
-  fail the run. The catch clause turns that into a successful run whose output
-  is `{"events": []}`.
-- **502 is not caught.** A calendar fetch failure still fails the workflow.
-- **No other function is called** for now. On success, the workflow output is
-  the function response (`date`, `timezone`, `events`).
+> **Step-5 version: email in both cases.** A `serverless_function` call's output
+> *replaces* the workflow data, so each email task merges its result back with
+> `output.as` (`$input + { email: . }`) and the distribution content survives in
+> the output. Both branches send a real email — the difference is only the
+> subject/body.
 
-The `id` and `region` placeholders are replaced at plan time with the function's
-bare UUID (the Terraform `id` attribute is `{region}/{uuid}`) and `var.region`.
-The workflow definition itself is created in `fr-par`, the only region Data
-Orchestrator supports at the moment, while the function may live in another
-region.
+- **Date: pinned to `2026-12-09` for testing.** The `fetchDistribution` task
+  passes `?date=2026-12-09` so runs are deterministic. Remove the `query`
+  block to restore the normal behaviour: no date is sent, and the function
+  resolves "today" in `Europe/Paris` itself, which is DST-correct (computing
+  the date in the DSL would use UTC and be wrong between midnight and
+  01:00/02:00 Paris time).
+- **404 is caught.** Most days have no distribution, so the call would otherwise
+  fail the run. The catch clause turns that into a successful run with
+  `{"events": []}`.
+- **An email is sent in both cases.** The `switch` on `.events | length > 0`
+  chooses which email to send:
+  - **Distribution day** → `sendDistributionEmail`. The subject and body are
+    composed at runtime from the event data via whole-value `${ }`
+    expressions — subject `🍀 Distribution AMAPOLA (2026-12-09)`, and the
+    body renders the date, start time and the **panier items** from
+    `events[].description`:
+
+    ```text
+    Rendez-vous le 2026-12-09 à 18:45 (Europe/Paris).
+
+    Contenu du panier :
+    • 🥬 paniers légumes
+    • 🥔 pommes de terre
+    • 🍞 pain
+    ```
+
+  - **No-distribution day** → `sendNoDistributionEmail`: subject "AMAPOLA –
+    Pas de distribution", body "Aucune distribution n'est prévue aujourd'hui."
+- **Distribution content recorded.** Both email tasks use `output.as` to keep
+  the GET response (`date`, `timezone`, `events`) in the final output next to
+  `email: {"status":"ok"}` and `status: "done"`; on a no-distribution day the
+  output is `{events: [], email: ..., status: "done"}`.
+- **`then` must name a task.** Never use a flow-directive keyword like `end`;
+  the DOR runtime reports `flow directive target not found`. Add a terminal
+  task instead.
+- **Expressions are whole-value.** DOR's strict expression mode evaluates a
+  value only when the *entire* string is a `${ ... }` expression. An
+  embedded `${ .date }` inside a larger string is passed through literally
+  (observed in a test email), so interpolated strings must be composed whole
+  in jq, e.g. `'${ "🍀 Distribution AMAPOLA (" + .date + ")" }'`.
+- **502 is not caught.** A calendar fetch failure still fails the workflow, and
+  so does an email delivery failure.
+
+The `id` and `region` placeholders are replaced at plan time with each
+function's bare UUID (the Terraform `id` attribute is `{region}/{uuid}`) and
+`var.region`. The workflow definition itself is created in `fr-par`, the only
+region Data Orchestrator supports at the moment, while the functions may live in
+another region.
 
 Show the IDs:
 

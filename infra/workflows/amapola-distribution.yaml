@@ -2,15 +2,24 @@ document:
   dsl: '1.0.3'
   namespace: amapola
   name: amapola-distribution
-  version: '1.0.0'
+  version: '2.7.1'
   title: AMAPOLA distribution
   summary: |
     Fetches today's AMAPOLA distribution from the `amapola-distribution`
-    Serverless Function.
+    Serverless Function, then emails recipient@example.org through the private
+    `amapola-sendmail` Serverless Function in both cases: a reminder when
+    there IS a distribution, and a "no distribution" notice when there is not.
 
-    No date is passed, so the function resolves "today" in Europe/Paris.
+    TEST OVERRIDE: the date is pinned to 2026-12-09 via the query below so the
+    run is deterministic while testing. Remove the `date` query to go back to
+    "today".
+
     A 404 means there is no supported distribution that day; it is caught so
-    the run succeeds with an empty `events` list instead of failing.
+    the run succeeds and the no-distribution notice is sent.
+
+    Note: the Data Orchestrator runtime does not resolve flow-directive
+    keywords like `then: end`; every `then` must name a real task, hence the
+    terminal `done` task.
 do:
   - getDistribution:
       try:
@@ -20,6 +29,8 @@ do:
               id: "__FUNCTION_ID__"
               region: "__FUNCTION_REGION__"
               method: GET
+              query:
+                date: "2026-12-09"
       catch:
         errors:
           with:
@@ -29,3 +40,56 @@ do:
           - noDistribution:
               set:
                 events: []
+
+  - routeDistribution:
+      switch:
+        - hasDistribution:
+            when: .events | length > 0
+            then: sendDistributionEmail
+        - default:
+            then: sendNoDistributionEmail
+
+  - sendDistributionEmail:
+      call: serverless_function
+      with:
+        id: "__SENDMAIL_FUNCTION_ID__"
+        region: "__SENDMAIL_FUNCTION_REGION__"
+        method: POST
+        body:
+          from: amapola@example.org
+          to: recipient@example.org
+          # DOR strict mode evaluates a value only when the WHOLE string is a
+          # `${ ... }` expression. An embedded `${ .date }` inside a larger
+          # string is passed through literally (observed in the test email), so
+          # the entire subject is composed in jq instead.
+          subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
+          body: '${ .events[0] as $e |
+            (($e.start | split("T")[0]) as $day |
+            (($e.start | split("T")[1] | split("+")[0] | .[0:5]) as $time |
+            ["Rendez-vous le \($day) à \($time) (\(.timezone)).", "",
+             "Contenu du panier :", ($e.description | map("- " + .) | join("\n"))]
+            | join("\n"))) }'
+      # A call's output replaces the workflow data, so merge it back next to
+      # the distribution content instead of losing the GET result.
+      output:
+        as: '$input + { email: . }'
+      then: done
+
+  - sendNoDistributionEmail:
+      call: serverless_function
+      with:
+        id: "__SENDMAIL_FUNCTION_ID__"
+        region: "__SENDMAIL_FUNCTION_REGION__"
+        method: POST
+        body:
+          from: amapola@example.org
+          to: recipient@example.org
+          subject: "AMAPOLA – Pas de distribution"
+          body: "Aucune distribution n'est prévue aujourd'hui."
+      output:
+        as: '$input + { email: . }'
+      then: done
+
+  - done:
+      set:
+        status: done

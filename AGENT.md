@@ -29,14 +29,36 @@ Orchestrator workflow that calls the distribution one.
 ## Data Orchestrator workflow
 
 - DSL: `infra/workflows/amapola-distribution.yaml`. The placeholders
-  `__FUNCTION_ID__` / `__FUNCTION_REGION__` are replaced at plan time.
-  DOR wants the bare function UUID; `scaleway_function.id` is `{region}/{uuid}`.
+  `__FUNCTION_ID__` / `__FUNCTION_REGION__` (distribution) and
+  `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail) are
+  replaced at plan time. DOR wants the bare function UUID;
+  `scaleway_function.id` is `{region}/{uuid}`.
+- Current state (v2.7.1): fetch the distribution (404 caught →
+  `{events: []}`), then a `switch` on `{.events | length} > 0` picks which
+  email to send through the private `amapola-sendmail` (auth is automatic,
+  same project): the "distribution" reminder composes subject and body at
+  runtime via whole-value `${ }` expressions in the call body (`.date`, and
+  the panier items from `events[0].description`), while the "no distribution"
+  notice is static — an email goes out **in both cases**. Each email task uses
+  task-level `output.as` (`$input + { email: . }`) so the distribution response
+  (`date`/`timezone`/`events`) is preserved and recorded next to the mail
+  result; both terminate on a `done` marker.
+- **Test override:** `fetchDistribution` currently sends `?date=2026-12-09`
+  (deterministic testing). Remove the `query` block to restore "today".
 - DOR supports only `fr-par`; the workflow definition is created there even if
   functions would target another region.
 - Open issue: creating the workflow currently returns `500 Internal error`
   from the API. The DSL was simplified to Scaleway's documented patterns (no
   workflow-level `output`, non-empty `catch.do`). A second opinion should not
   re-introduce those constructs or re-diagnose from scratch.
+- Learned quirk: the DOR runtime does **not** resolve flow-directive keywords
+  (`then: end` → `flow directive target 'end' not found`, 500). A `then` value
+  must name a real task; terminate flows with a small `set` task (e.g. `done`).
+- Learned quirk: DOR's strict expression mode evaluates a value only when the
+  **whole** string is a `${ ... }` expression. An embedded `${ .date }` inside
+  a larger string is passed through literally (observed in a real email).
+  Compose interpolated strings whole in jq, e.g.
+  `'${ "🍀 Distribution AMAPOLA (" + .date + ")" }'`.
 
 ## API contract (`functions/amapola-sendmail`)
 
