@@ -5,10 +5,6 @@ provider "scaleway" {
 }
 
 locals {
-  # calendar_url default cannot call functions, so the default AMAPOLA public
-  # feed (for amapola_email) is computed here, unless var.calendar_url is set.
-  calendar_url = var.calendar_url != "" ? var.calendar_url : "https://example.com/feed.ics"
-
   # Add new functions here. Each key becomes the Scaleway function name, and
   # source_dir must point at a Go module whose root contains the handler.
   # `privacy` and the env maps are per-function: amapola-distribution stays
@@ -20,7 +16,7 @@ locals {
       runtime    = "go126"
       privacy    = var.privacy
       environment = tomap({
-        CALENDAR_URL = local.calendar_url
+        CALENDAR_URL = var.calendar_url
         TIMEZONE     = var.timezone
         CACHE_TTL    = "5m"
       })

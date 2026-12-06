@@ -22,9 +22,8 @@ variable "namespace_name" {
 }
 
 variable "calendar_url" {
-  description = "Public iCalendar feed URL. Empty (default) builds it from amapola_email in main.tf: that account's public feed. Set it to point elsewhere if needed."
+  description = "Public iCalendar feed URL, injected as CALENDAR_URL. No default, and deliberately no calendar URL in this repository: set it in terraform.tfvars (gitignored)."
   type        = string
-  default     = ""
 }
 
 variable "timezone" {

@@ -9,6 +9,7 @@
 # project_id     = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"  # Scaleway project ID
 # amapola_email  = "amapola@example.org"    # Gmail account: SMTP auth, calendar, From
 # email_recipient = "recipient@example.org" # daily distribution email recipient
+# calendar_url   = "https://example.com/feed.ics"   # the public iCalendar feed (see the AMAPOLA Google Calendar public address)
 #
 # SMTP credentials for amapola-sendmail. smtp_password (the Gmail app password)
 # is stored as a Scaleway secret environment variable on the function.

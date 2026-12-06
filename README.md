@@ -5,9 +5,9 @@ OpenTofu.
 
 - `amapola-distribution` takes a date and returns the content of the matching
   **🍀 Distribution AMAPOLA** event from the AMAPOLA public Google Calendar feed.
-  The feed URL is not hardcoded in the repo: `infra/main.tf` builds it from
-  `calendar_url`/`amapola_email` and injects it as the `CALENDAR_URL`
-  environment variable (values live in `infra/terraform.tfvars`).
+  The feed URL lives only in `infra/terraform.tfvars` (`calendar_url`, gitignored)
+  and is injected as the `CALENDAR_URL` environment variable — no calendar link
+  appears in the repository.
 - `amapola-sendmail` sends one email through regular Gmail SMTP. It is
   **private** and takes `from`, `to`, `subject` and `body` in a JSON POST body.
 
@@ -280,11 +280,11 @@ make apply
 source builds `infra/.build/amapola-distribution.zip` during plan, and the
 function is deployed when `zip_hash` changes.
 
-`project_id`, `amapola_email` and `email_recipient` have **no defaults** (and
-`smtp_password` none either when set): they must be provided in
+`project_id`, `amapola_email`, `email_recipient` and `calendar_url` have **no
+defaults** (and `smtp_password` none either when set): they must be provided in
 `infra/terraform.tfvars` — copy `infra/terraform.tfvars.example` and fill in the
-values before `make apply`. The file is gitignored, so those values never land
-in the repository.
+values before `make apply`. The file is gitignored, so those values (including
+the calendar feed URL) never land in the repository.
 
 Show the URL:
 

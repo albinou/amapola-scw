@@ -13,17 +13,18 @@ Orchestrator workflow that calls the distribution one.
 - OpenTofu lives in `infra/`; run with `make` or `tofu -chdir=infra ...`.
 - **Non-public values live in `infra/terraform.tfvars`** (gitignored, never
   commit it; see `terraform.tfvars.example`): `project_id`, `amapola_email`,
-  `email_recipient`, and `smtp_password`. They have **no defaults** in
-  `variables.tf`, so a plan fails loudly if the file is missing. Never hardcode
-  them (or any email address) in variables, the README, the workflow DSL or
-  commit messages. Do not rename `amapola_email` without updating
-  `infra/main.tf` (SMTP_USER env, `__SENDMAIL_FROM__`, `calendar_url` local) and
-  this file.
+  `email_recipient`, `calendar_url`, and `smtp_password`. They have **no
+  defaults** in `variables.tf`, so a plan fails loudly if the file is missing.
+  Never hardcode them (or any email address or calendar URL) in variables, the
+  README, the workflow DSL or commit messages. Do not rename `amapola_email`
+  without updating `infra/main.tf` (SMTP_USER env, `__SENDMAIL_FROM__`,
+  `calendar_url` variable) and this file.
 - `amapola-distribution` has **no compiled-in default calendar**. The feed URL
-  (`CALENDAR_URL`) is computed in `infra/main.tf` from `amapola_email` and
-  injected as an env var; local runs must export `CALENDAR_URL` or the function
-  answers 502. Never hardcode the feed URL anywhere — it embeds the account
-  address.
+  (`CALENDAR_URL`) is provided via the `calendar_url` variable in
+  `infra/terraform.tfvars` (gitignored) and injected as an env var; local runs
+  must export `CALENDAR_URL` or the function answers 502. Never put a Google
+  Calendar URL (or any calendar link) in the repo, README, DSL or commit
+  messages — the URL embeds the account address.
 - Commit only what the user asks. Deployments (`make apply`) are run by the
   user: this environment has no Scaleway credentials.
 
