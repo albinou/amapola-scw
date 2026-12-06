@@ -17,11 +17,10 @@ import (
 )
 
 const (
-	defaultCalendarURL = "https://example.com/feed.ics"
-	defaultTimezone    = "Europe/Paris"
-	defaultCacheTTL    = 5 * time.Minute
-	fetchTimeout       = 10 * time.Second
-	maxFeedBytes       = 8 << 20
+	defaultTimezone = "Europe/Paris"
+	defaultCacheTTL = 5 * time.Minute
+	fetchTimeout    = 10 * time.Second
+	maxFeedBytes    = 8 << 20
 )
 
 // Server holds the function configuration and the in-memory calendar cache.
@@ -62,8 +61,12 @@ func NewServer() *Server {
 		}
 	}
 
+	// CalendarURL has no compiled-in default: the deployed function always gets
+	// it from the CALENDAR_URL environment variable (set in infra/main.tf).
+	// Leaving it unset makes fetch fail loudly, so a missing configuration is
+	// visible instead of silently hitting some other feed.
 	return &Server{
-		CalendarURL: envOr("CALENDAR_URL", defaultCalendarURL),
+		CalendarURL: os.Getenv("CALENDAR_URL"),
 		Location:    loc,
 		Client:      &http.Client{Timeout: fetchTimeout},
 		CacheTTL:    ttl,
@@ -207,6 +210,10 @@ func (s *Server) events(ctx context.Context) ([]Event, error) {
 }
 
 func (s *Server) fetch(ctx context.Context) ([]Event, error) {
+	if s.CalendarURL == "" {
+		return nil, errors.New("CALENDAR_URL is not configured")
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 

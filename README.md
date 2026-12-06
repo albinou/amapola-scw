@@ -4,8 +4,10 @@ Serverless functions for the AMAPOLA calendar, deployed on Scaleway with
 OpenTofu.
 
 - `amapola-distribution` takes a date and returns the content of the matching
-  **🍀 Distribution AMAPOLA** event from the public Google Calendar feed:
-  `https://example.com/feed.ics`
+  **🍀 Distribution AMAPOLA** event from the AMAPOLA public Google Calendar feed.
+  The feed URL is not hardcoded in the repo: `infra/main.tf` builds it from
+  `calendar_url`/`amapola_email` and injects it as the `CALENDAR_URL`
+  environment variable (values live in `infra/terraform.tfvars`).
 - `amapola-sendmail` sends one email through regular Gmail SMTP. It is
   **private** and takes `from`, `to`, `subject` and `body` in a JSON POST body.
 
@@ -243,12 +245,15 @@ curl 'http://localhost:8080/?date=2026-12-30'   # 404 (cancellation ignored)
 curl 'http://localhost:8080/?date=2026-12-04'   # 404
 ```
 
-The distribution server fetches the real Google Calendar feed. Environment
-variables understood by that function:
+The distribution server fetches the public Google Calendar feed.
+`CALENDAR_URL` has **no compiled-in default**, so export it for local runs
+(e.g. the `calendar_url` value from `infra/terraform.tfvars`); without it the
+server answers 502 `calendar unavailable`. Environment variables understood by
+that function:
 
 | Variable       | Default                              | Description                     |
 | -------------- | ------------------------------------ | ------------------------------- |
-| `CALENDAR_URL` | the AMAPOLA public feed              | iCalendar feed URL              |
+| `CALENDAR_URL` | none (required)                    | public iCalendar feed URL, no compiled-in default |
 | `TIMEZONE`     | `Europe/Paris`                       | timezone for date matching      |
 | `CACHE_TTL`    | `5m`                                 | in-memory feed cache duration   |
 
