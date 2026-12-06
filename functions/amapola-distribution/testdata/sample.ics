@@ -1,0 +1,55 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+DTSTART:20261202T174500Z
+DTEND:20261202T190000Z
+DTSTAMP:20261130T193130Z
+UID:regular-1@google.com
+DESCRIPTION:<u></u><u></u><ul><li>🥬 paniers légumes</li><li>🥔 pommes de t
+ erre </li><li>🍞 pain</li></ul><u></u><u></u>
+SUMMARY:🍀 Distribution AMAPOLA
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261230T174500Z
+DTEND:20261230T190000Z
+UID:cancel-1@google.com
+SUMMARY:⚠️ Pas de distribution AMAPOLA
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20240904T164500Z
+DTEND:20240904T180000Z
+UID:double-1@google.com
+DESCRIPTION:<u></u><u></u><ul><li>paniers légumes (double distributions de
+  rattrapage de l'été)<br></li><li>œufs <br></li></ul><u></u><u></u>
+SUMMARY:⚠️ Double distribution AMAPOLA
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260628
+UID:allday-1@google.com
+SUMMARY:AMAPOLA - Journées Nationales de l'Agriculture au Village Potager
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261202T233000Z
+DTEND:20261203T003000Z
+UID:late-1@google.com
+DESCRIPTION:<ul><li>paniers légumes</li><li>œufs</li></ul>
+SUMMARY:🍀 Distribution AMAPOLA
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261209T174500Z
+DTEND:20261209T190000Z
+UID:path-1@google.com
+DESCRIPTION:<ul><li>paniers légumes</li><li>pain</li></ul>
+SUMMARY:🍀 Distribution AMAPOLA
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261210T174500Z
+DTEND:20261210T190000Z
+UID:plain-1@google.com
+DESCRIPTION:<ul><li>paniers légumes</li></ul>
+SUMMARY:Distribution AMAPOLA
+END:VEVENT
+END:VCALENDAR

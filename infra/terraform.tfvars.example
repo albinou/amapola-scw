@@ -1,0 +1,6 @@
+# Copy this file to terraform.tfvars to override defaults.
+# The CLI profile and project ID are set in variables.tf (amapola project).
+#
+# scw_profile = "amapola"
+# project_id  = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+# region      = "fr-par"

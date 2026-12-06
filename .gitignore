@@ -1,0 +1,25 @@
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+terraform.tfvars
+terraform.tfvars.json
+infra/.build/
+
+# Go
+*.test
+*.out
+vendor/
+
+# Local
+.env
+.DS_Store
+
+# rumdl
+.rumdl_cache/

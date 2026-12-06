@@ -1,0 +1,79 @@
+variable "project_id" {
+  description = "Scaleway project ID for the existing amapola project."
+  type        = string
+  default     = "efd09e2b-ad58-4050-8549-9f18d324dd02"
+}
+
+variable "scw_profile" {
+  description = "Scaleway CLI profile used for authentication."
+  type        = string
+  default     = "amapola"
+}
+
+variable "region" {
+  description = "Scaleway region for the functions namespace."
+  type        = string
+  default     = "fr-par"
+}
+
+variable "namespace_name" {
+  description = "Name of the Serverless Functions namespace."
+  type        = string
+  default     = "amapola"
+}
+
+variable "calendar_url" {
+  description = "Public iCalendar feed URL."
+  type        = string
+  default     = "https://example.com/feed.ics"
+}
+
+variable "timezone" {
+  description = "Timezone used to interpret requested dates."
+  type        = string
+  default     = "Europe/Paris"
+}
+
+variable "privacy" {
+  description = "Function privacy: public or private."
+  type        = string
+  default     = "public"
+
+  validation {
+    condition     = contains(["public", "private"], var.privacy)
+    error_message = "privacy must be either public or private."
+  }
+}
+
+variable "memory_limit" {
+  description = "Memory allocated to each function, in MB."
+  type        = number
+  default     = 128
+
+  validation {
+    condition     = contains([128, 256, 512, 1024, 2048, 3072, 4096], var.memory_limit)
+    error_message = "memory_limit must be one of 128, 256, 512, 1024, 2048, 3072, 4096."
+  }
+}
+
+variable "timeout" {
+  description = "Function timeout in seconds."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.timeout >= 1 && var.timeout <= 300
+    error_message = "timeout must be between 1 and 300 seconds."
+  }
+}
+
+variable "max_scale" {
+  description = "Maximum number of function instances."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.max_scale >= 0
+    error_message = "max_scale must be zero or greater."
+  }
+}
