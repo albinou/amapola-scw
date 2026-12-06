@@ -32,9 +32,11 @@ functions/
     └── testdata/sample.ics # test fixture
 infra/
 ├── versions.tf
-├── main.tf                 # namespace, zip archive, function
+├── main.tf                 # namespace, zip archive, function, workflow
 ├── variables.tf
-└── outputs.tf
+├── outputs.tf
+└── workflows/
+    └── amapola-distribution.yaml # Data Orchestrator DSL
 ```
 
 Each function is its own Go module under `functions/`. The zip uploaded to
@@ -186,6 +188,68 @@ The function is **public** by default (`privacy = "public"`), so no token is
 needed. Set `privacy = "private"` in `infra/terraform.tfvars` (or change the
 default in `infra/variables.tf`) if you want to require Scaleway IAM
 authentication.
+
+## Data Orchestrator workflow
+
+`infra/workflows/amapola-distribution.yaml` defines a Data Orchestrator
+workflow that calls the function and returns its result. It is managed by the
+`scaleway_dataorchestrator_workflow.distribution` resource, so it is created by
+`make apply`:
+
+```yaml
+do:
+  - getDistribution:
+      try:
+        - fetchDistribution:
+            call: serverless_function
+            with:
+              id: "__FUNCTION_ID__"
+              region: "__FUNCTION_REGION__"
+              method: GET
+      catch:
+        errors:
+          with:
+            status: 404
+        as: error
+        do:
+          - noDistribution:
+              set:
+                events: []
+```
+
+- **No `date` parameter.** The function resolves "today" in `Europe/Paris`
+  itself, which is DST-correct. Computing the date in the DSL would use UTC and
+  be wrong between midnight and 01:00/02:00 Paris time.
+- **404 is caught.** Most days have no distribution, so the call would otherwise
+  fail the run. The catch clause turns that into a successful run whose output
+  is `{"events": []}`.
+- **502 is not caught.** A calendar fetch failure still fails the workflow.
+- **No other function is called** for now. On success, the workflow output is
+  the function response (`date`, `timezone`, `events`).
+
+The `id` and `region` placeholders are replaced at plan time with the function's
+bare UUID (the Terraform `id` attribute is `{region}/{uuid}`) and `var.region`.
+The workflow definition itself is created in `fr-par`, the only region Data
+Orchestrator supports at the moment, while the function may live in another
+region.
+
+Show the IDs:
+
+```bash
+tofu -chdir=infra output -raw distribution_function_id
+tofu -chdir=infra output -raw distribution_workflow_id
+```
+
+The workflow has no schedule. Trigger it manually from the console or add a
+`cron_schedule` block to the resource, for example a daily run at 08:00 Paris
+time:
+
+```hcl
+cron_schedule = {
+  schedule            = "0 8 * * *"
+  timezone_identifier = var.timezone
+}
+```
 
 ## Adding another function
 

@@ -1,0 +1,31 @@
+document:
+  dsl: '1.0.3'
+  namespace: amapola
+  name: amapola-distribution
+  version: '1.0.0'
+  title: AMAPOLA distribution
+  summary: |
+    Fetches today's AMAPOLA distribution from the `amapola-distribution`
+    Serverless Function.
+
+    No date is passed, so the function resolves "today" in Europe/Paris.
+    A 404 means there is no supported distribution that day; it is caught so
+    the run succeeds with an empty `events` list instead of failing.
+do:
+  - getDistribution:
+      try:
+        - fetchDistribution:
+            call: serverless_function
+            with:
+              id: "__FUNCTION_ID__"
+              region: "__FUNCTION_REGION__"
+              method: GET
+      catch:
+        errors:
+          with:
+            status: 404
+        as: error
+        do:
+          - noDistribution:
+              set:
+                events: []

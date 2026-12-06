@@ -19,6 +19,13 @@ locals {
       })
     }
   }
+
+  # scaleway_function.id is "{region}/{uuid}", but Data Orchestrator expects
+  # the bare function UUID.
+  distribution_function_id = element(
+    split("/", scaleway_function.functions["amapola-distribution"].id),
+    1,
+  )
 }
 
 resource "scaleway_function_namespace" "this" {
@@ -56,4 +63,25 @@ resource "scaleway_function" "functions" {
   deploy   = true
 
   environment_variables = each.value.environment
+}
+
+resource "scaleway_dataorchestrator_workflow" "distribution" {
+  name        = "amapola-distribution"
+  description = "Fetch today's AMAPOLA distribution from the amapola-distribution function."
+
+  # Data Orchestrator only supports fr-par for now, while var.region may target
+  # another region for the functions.
+  region = "fr-par"
+
+  # The DSL is kept as YAML for readability. Data Orchestrator references a
+  # function by ID and region, so the placeholders are replaced at plan time.
+  workflow_dsl = replace(
+    replace(
+      file("${path.module}/workflows/amapola-distribution.yaml"),
+      "__FUNCTION_ID__",
+      local.distribution_function_id,
+    ),
+    "__FUNCTION_REGION__",
+    var.region,
+  )
 }
