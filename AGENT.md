@@ -11,6 +11,13 @@ Orchestrator workflow that calls the distribution one.
   runtime. Do not bump it — the deployment build fails otherwise.
 - `go.work` at the root includes the modules (gopls/VS Code need it).
 - OpenTofu lives in `infra/`; run with `make` or `tofu -chdir=infra ...`.
+- **Non-public values live in `infra/terraform.tfvars`** (gitignored, never
+  commit it; see `terraform.tfvars.example`): `project_id`, `amapola_email`,
+  `email_recipient`, and `smtp_password`. They have **no defaults** in
+  `variables.tf`, so a plan fails loudly if the file is missing. Never hardcode
+  them (or any email address) in variables, the README, the workflow DSL or
+  commit messages. Do not rename `amapola_email` without updating
+  `infra/main.tf` (SMTP_USER env, `__SENDMAIL_FROM__`) and this file.
 - Commit only what the user asks. Deployments (`make apply`) are run by the
   user: this environment has no Scaleway credentials.
 
@@ -29,10 +36,11 @@ Orchestrator workflow that calls the distribution one.
 ## Data Orchestrator workflow
 
 - DSL: `infra/workflows/amapola-distribution.yaml`. The placeholders
-  `__FUNCTION_ID__` / `__FUNCTION_REGION__` (distribution) and
-  `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail) are
-  replaced at plan time. DOR wants the bare function UUID;
-  `scaleway_function.id` is `{region}/{uuid}`.
+  `__FUNCTION_ID__` / `__FUNCTION_REGION__` (distribution),
+  `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail),
+  `__SENDMAIL_FROM__` (`var.amapola_email`) and `__EMAIL_TO__`
+  (`var.email_recipient`) are replaced at plan time. DOR wants the bare
+  function UUID; `scaleway_function.id` is `{region}/{uuid}`.
 - Current state (v2.7.1): fetch the distribution (404 caught →
   `{events: []}`), then a `switch` on `{.events | length} > 0` picks which
   email to send through the private `amapola-sendmail` (auth is automatic,

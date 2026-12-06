@@ -6,9 +6,10 @@ document:
   title: AMAPOLA distribution
   summary: |
     Fetches today's AMAPOLA distribution from the `amapola-distribution`
-    Serverless Function, then emails recipient@example.org through the private
-    `amapola-sendmail` Serverless Function in both cases: a reminder when
-    there IS a distribution, and a "no distribution" notice when there is not.
+    Serverless Function, then emails the configured recipient through the
+    private `amapola-sendmail` Serverless Function, in both cases: a reminder
+    when there IS a distribution and a "no distribution" notice when there is
+    not.
 
     TEST OVERRIDE: the date is pinned to 2026-12-09 via the query below so the
     run is deterministic while testing. Remove the `date` query to go back to
@@ -56,8 +57,8 @@ do:
         region: "__SENDMAIL_FUNCTION_REGION__"
         method: POST
         body:
-          from: amapola@example.org
-          to: recipient@example.org
+          from: "__SENDMAIL_FROM__"
+          to: "__EMAIL_TO__"
           # DOR strict mode evaluates a value only when the WHOLE string is a
           # `${ ... }` expression. An embedded `${ .date }` inside a larger
           # string is passed through literally (observed in the test email), so
@@ -82,8 +83,8 @@ do:
         region: "__SENDMAIL_FUNCTION_REGION__"
         method: POST
         body:
-          from: amapola@example.org
-          to: recipient@example.org
+          from: "__SENDMAIL_FROM__"
+          to: "__EMAIL_TO__"
           subject: "AMAPOLA – Pas de distribution"
           body: "Aucune distribution n'est prévue aujourd'hui."
       output:

@@ -1,7 +1,6 @@
 variable "project_id" {
-  description = "Scaleway project ID for the existing amapola project."
+  description = "Scaleway project ID for the existing amapola project. No default: it is identifying, so it lives in terraform.tfvars (gitignored)."
   type        = string
-  default     = "efd09e2b-ad58-4050-8549-9f18d324dd02"
 }
 
 variable "scw_profile" {
@@ -23,9 +22,9 @@ variable "namespace_name" {
 }
 
 variable "calendar_url" {
-  description = "Public iCalendar feed URL."
+  description = "Public iCalendar feed URL. Empty (default) builds it from amapola_email in main.tf: that account's public feed. Set it to point elsewhere if needed."
   type        = string
-  default     = "https://example.com/feed.ics"
+  default     = ""
 }
 
 variable "timezone" {
@@ -62,14 +61,18 @@ variable "smtp_port" {
   }
 }
 
-variable "smtp_user" {
-  description = "Gmail address that authenticates to SMTP. Gmail only accepts mail whose From matches this account (or a verified alias)."
+variable "amapola_email" {
+  description = "Gmail account that authenticates to SMTP and owns the public calendar feed. Gmail only accepts mail whose From matches this account (or a verified alias). No default: set in terraform.tfvars (gitignored)."
   type        = string
-  default     = "amapola@example.org"
+}
+
+variable "email_recipient" {
+  description = "Recipient of the daily distribution emails sent by the Data Orchestrator workflow. No default: set in terraform.tfvars (gitignored)."
+  type        = string
 }
 
 variable "smtp_password" {
-  description = "Gmail app password for smtp_user. Stored as a Scaleway secret environment variable on amapola-sendmail."
+  description = "Gmail app password for amapola_email. Stored as a Scaleway secret environment variable on amapola-sendmail."
   type        = string
   sensitive   = true
   default     = ""

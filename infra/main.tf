@@ -5,6 +5,10 @@ provider "scaleway" {
 }
 
 locals {
+  # calendar_url default cannot call functions, so the default AMAPOLA public
+  # feed (for amapola_email) is computed here, unless var.calendar_url is set.
+  calendar_url = var.calendar_url != "" ? var.calendar_url : "https://example.com/feed.ics"
+
   # Add new functions here. Each key becomes the Scaleway function name, and
   # source_dir must point at a Go module whose root contains the handler.
   # `privacy` and the env maps are per-function: amapola-distribution stays
@@ -16,7 +20,7 @@ locals {
       runtime    = "go126"
       privacy    = var.privacy
       environment = tomap({
-        CALENDAR_URL = var.calendar_url
+        CALENDAR_URL = local.calendar_url
         TIMEZONE     = var.timezone
         CACHE_TTL    = "5m"
       })
@@ -30,7 +34,7 @@ locals {
       environment = tomap({
         SMTP_HOST = var.smtp_host
         SMTP_PORT = var.smtp_port
-        SMTP_USER = var.smtp_user
+        SMTP_USER = var.amapola_email
       })
       # The Gmail app password is a Scaleway secret environment variable:
       # write-only on the API and never displayed in the console.
@@ -104,17 +108,25 @@ resource "scaleway_dataorchestrator_workflow" "distribution" {
     replace(
       replace(
         replace(
-          file("${path.module}/workflows/amapola-distribution.yaml"),
-          "__FUNCTION_ID__",
-          local.distribution_function_id,
+          replace(
+            replace(
+              file("${path.module}/workflows/amapola-distribution.yaml"),
+              "__FUNCTION_ID__",
+              local.distribution_function_id,
+            ),
+            "__FUNCTION_REGION__",
+            var.region,
+          ),
+          "__SENDMAIL_FUNCTION_ID__",
+          local.sendmail_function_id,
         ),
-        "__FUNCTION_REGION__",
+        "__SENDMAIL_FUNCTION_REGION__",
         var.region,
       ),
-      "__SENDMAIL_FUNCTION_ID__",
-      local.sendmail_function_id,
+      "__SENDMAIL_FROM__",
+      var.amapola_email,
     ),
-    "__SENDMAIL_FUNCTION_REGION__",
-    var.region,
+    "__EMAIL_TO__",
+    var.email_recipient,
   )
 }

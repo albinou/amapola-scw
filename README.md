@@ -158,7 +158,7 @@ headers.
 | ------------- | ----------------- | -------------------------------------------------- |
 | `SMTP_HOST`   | `smtp.gmail.com`  | SMTP server host                                   |
 | `SMTP_PORT`   | `587`             | SMTP server port (STARTTLS)                        |
-| `SMTP_USER`   | `amapola@example.org` | Gmail address used for authentication      |
+| `SMTP_USER`   | from `amapola_email` | SMTP account used for authentication            |
 | `SMTP_PASSWORD` | —                 | Gmail **app password**; a Scaleway *secret* env var |
 | `SMTP_TIMEOUT`| `15s`             | overall SMTP operation timeout                     |
 
@@ -189,7 +189,7 @@ do:
         region: "__FUNCTION_REGION__"
         method: POST
         body:
-          from: amapola@example.org
+          from: amapola@example.org   # must match the amapola_email of the authenticated account
           to: member@example.com
           subject: Test
           body: Hello
@@ -210,7 +210,8 @@ need its own IAM credential with `FunctionsPrivateAccess`, sent as the
 - A configured Scaleway CLI profile named `amapola`, with permission to manage
   Functions in the existing `amapola` project
 
-The project ID is hardcoded in `infra/variables.tf`, and the provider
+The project ID and the email addresses live in `infra/terraform.tfvars`
+(gitignored — see `infra/terraform.tfvars.example`), and the provider
 authenticates with the `amapola` profile from the shared Scaleway config file
 (`~/.config/scw/config.yaml` by default):
 
@@ -256,7 +257,7 @@ The sendmail server only starts delivering to the real Gmail server when
 them to send real mail locally:
 
 ```bash
-SMTP_USER=amapola@example.org SMTP_PASSWORD=your-app-password go run ./cmd/dev
+SMTP_USER=amapola@example.org SMTP_PASSWORD=your-app-password go run ./cmd/dev   # use the real amapola_email
 ```
 
 The sendmail tests need no credentials: `go test ./...` speaks to an in-process
@@ -273,6 +274,12 @@ make apply
 `make plan` and `make apply` run the Go tests first. The `archive_file` data
 source builds `infra/.build/amapola-distribution.zip` during plan, and the
 function is deployed when `zip_hash` changes.
+
+`project_id`, `amapola_email` and `email_recipient` have **no defaults** (and
+`smtp_password` none either when set): they must be provided in
+`infra/terraform.tfvars` — copy `infra/terraform.tfvars.example` and fill in the
+values before `make apply`. The file is gitignored, so those values never land
+in the repository.
 
 Show the URL:
 
@@ -352,8 +359,8 @@ do:
         region: "__SENDMAIL_FUNCTION_REGION__"
         method: POST
         body:
-          from: amapola@example.org
-          to: recipient@example.org
+          from: "__SENDMAIL_FROM__"
+          to: "__EMAIL_TO__"
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
           subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
@@ -369,8 +376,8 @@ do:
         region: "__SENDMAIL_FUNCTION_REGION__"
         method: POST
         body:
-          from: amapola@example.org
-          to: recipient@example.org
+          from: "__SENDMAIL_FROM__"
+          to: "__EMAIL_TO__"
           subject: "AMAPOLA – Pas de distribution"
           body: "Aucune distribution n'est prévue aujourd'hui."
       output:
@@ -431,11 +438,12 @@ do:
 - **502 is not caught.** A calendar fetch failure still fails the workflow, and
   so does an email delivery failure.
 
-The `id` and `region` placeholders are replaced at plan time with each
-function's bare UUID (the Terraform `id` attribute is `{region}/{uuid}`) and
-`var.region`. The workflow definition itself is created in `fr-par`, the only
-region Data Orchestrator supports at the moment, while the functions may live in
-another region.
+The `id`, `region`, `__SENDMAIL_FROM__` and `__EMAIL_TO__` placeholders are
+replaced at plan time with each function's bare UUID (the Terraform `id`
+attribute is `{region}/{uuid}`), `var.region`, `var.amapola_email` and
+`var.email_recipient`. The workflow definition itself is created in `fr-par`,
+the only region Data Orchestrator supports at the moment, while the functions
+may live in another region.
 
 Show the IDs:
 
