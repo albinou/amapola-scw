@@ -4,3 +4,8 @@
 # scw_profile = "amapola"
 # project_id  = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 # region      = "fr-par"
+#
+# SMTP credentials for amapola-sendmail. smtp_password (the Gmail app password)
+# is stored as a Scaleway secret environment variable on the function.
+# smtp_user = "amapola@example.org"
+# smtp_password = "xxxxxxxxxxxxxxxx" # Gmail app password, not the account password

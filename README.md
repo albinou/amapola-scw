@@ -3,13 +3,11 @@
 Serverless functions for the AMAPOLA calendar, deployed on Scaleway with
 OpenTofu.
 
-The first function, `amapola-distribution`, takes a date and returns the
-content of the matching **🍀 Distribution AMAPOLA** event from the public
-Google Calendar feed:
-
-```text
-https://example.com/feed.ics
-```
+- `amapola-distribution` takes a date and returns the content of the matching
+  **🍀 Distribution AMAPOLA** event from the public Google Calendar feed:
+  `https://example.com/feed.ics`
+- `amapola-sendmail` sends one email through regular Gmail SMTP. It is
+  **private** and takes `from`, `to`, `subject` and `body` in a JSON POST body.
 
 ## Go version
 
@@ -23,16 +21,21 @@ same code as a Serverless Container instead.
 
 ```text
 functions/
-└── amapola-distribution/
+├── amapola-distribution/
+│   ├── go.mod
+│   ├── handler.go          # HTTP handler, routing, cache
+│   ├── ics.go              # iCalendar parser
+│   ├── text.go             # HTML <li> description → []string
+│   ├── cmd/dev/main.go     # local server (not deployed)
+│   └── testdata/sample.ics # test fixture
+└── amapola-sendmail/
     ├── go.mod
-    ├── handler.go          # HTTP handler, routing, cache
-    ├── ics.go              # iCalendar parser
-    ├── text.go             # HTML <li> description → []string
+    ├── handler.go          # HTTP handler, JSON validation, SMTP client
     ├── cmd/dev/main.go     # local server (not deployed)
-    └── testdata/sample.ics # test fixture
+    └── handler_test.go     # tests against an in-process fake SMTP server
 infra/
 ├── versions.tf
-├── main.tf                 # namespace, zip archive, function, workflow
+├── main.tf                 # namespace, zip archives, functions, workflow, IAM
 ├── variables.tf
 ├── outputs.tf
 └── workflows/
@@ -107,6 +110,99 @@ supported.
 The feed is cached in memory for 5 minutes per function instance. If a refresh
 fails, the last good copy is served.
 
+## amapola-sendmail API
+
+### `POST /`
+
+Sends one email via regular Gmail SMTP (`smtp.gmail.com:587`, STARTTLS) and
+returns 200 as soon as the mail server accepts the message. The body is plain
+text (UTF-8). `to` accepts a single address or an array:
+
+```json
+{
+  "from": "amapola@example.org",
+  "to": ["member1@example.com", "member2@example.com"],
+  "subject": "🍀 Inscriptions distribution du 12 décembre",
+  "body": "Bonjour,\n\nLes inscriptions sont ouvertes."
+}
+```
+
+#### 200 — accepted
+
+```json
+{"status":"ok"}
+```
+
+#### 400 — invalid request
+
+```json
+{"error":"invalid request","detail":"from is required"}
+```
+
+`from` and each `to` must be valid email addresses; `subject` and `body` are
+required. Line breaks are rejected in `from`/`to`/`subject` to prevent SMTP
+header injection, and unknown JSON fields are rejected.
+
+#### 502 — mail server refused or unreachable
+
+```json
+{"error":"email not sent"}
+```
+
+`GET /healthz` returns `{"status":"ok"}`, and `OPTIONS /` returns 204 with CORS
+headers.
+
+### Env vars and secrets
+
+| Variable      | Default           | Description                                        |
+| ------------- | ----------------- | -------------------------------------------------- |
+| `SMTP_HOST`   | `smtp.gmail.com`  | SMTP server host                                   |
+| `SMTP_PORT`   | `587`             | SMTP server port (STARTTLS)                        |
+| `SMTP_USER`   | `amapola@example.org` | Gmail address used for authentication      |
+| `SMTP_PASSWORD` | —                 | Gmail **app password**; a Scaleway *secret* env var |
+| `SMTP_TIMEOUT`| `15s`             | overall SMTP operation timeout                     |
+
+The function authenticates with `SMTP_PASSWORD` as a Gmail app password over
+STARTTLS. Gmail only delivers mail whose `From` header is the authenticated
+account (or a verified alias of it), so `from` must match `SMTP_USER`.
+
+`SMTP_PASSWORD` is injected through `secret_environment_variables` in
+`infra/main.tf`, so it is write-only on the API and never shown in the console.
+
+### Private invocation
+
+`amapola-sendmail` is deployed with `privacy = "private"`, so its HTTPS
+endpoint rejects anonymous calls. No token is provisioned or needed here: the
+Data Orchestrator's `serverless_function` call authenticates automatically, as
+long as the workflow and the function are in the same project (they are — both
+live in the `amapola` project).
+
+To call it from a workflow, use the same DSL shape as
+`infra/workflows/amapola-distribution.yaml`:
+
+```yaml
+do:
+  - sendMail:
+      call: serverless_function
+      with:
+        id: "__FUNCTION_ID__"
+        region: "__FUNCTION_REGION__"
+        method: POST
+        body:
+          from: amapola@example.org
+          to: member@example.com
+          subject: Test
+          body: Hello
+```
+
+The `__FUNCTION_ID__`/`__FUNCTION_REGION__` placeholders are patched at plan
+time, exactly like the distribution workflow (with the function's bare UUID and
+`var.region`).
+
+A client **outside** data orchestration (local script, external service) would
+need its own IAM credential with `FunctionsPrivateAccess`, sent as the
+`X-Auth-Token` header — this repo does not provision one.
+
 ## Prerequisites
 
 - Go 1.27.4 (local development)
@@ -129,12 +225,13 @@ profile, so unset them if you want the profile to be used.
 
 ## Local development
 
-`go.work` at the repository root includes the function module, so `gopls` and
-the VS Code Go extension discover it when you open the repository root.
+`go.work` at the repository root includes both function modules, so `gopls` and
+the VS Code Go extension discover them when you open the repository root.
 
 ```bash
 make test
-make dev
+make dev                     # amapola-distribution on :8080
+FUNCTION=amapola-sendmail make dev   # amapola-sendmail on :8080
 ```
 
 Then:
@@ -145,14 +242,25 @@ curl 'http://localhost:8080/?date=2026-12-30'   # 404 (cancellation ignored)
 curl 'http://localhost:8080/?date=2026-12-04'   # 404
 ```
 
-The local server fetches the real Google Calendar feed. Environment variables
-understood by the function:
+The distribution server fetches the real Google Calendar feed. Environment
+variables understood by that function:
 
 | Variable       | Default                              | Description                     |
 | -------------- | ------------------------------------ | ------------------------------- |
 | `CALENDAR_URL` | the AMAPOLA public feed              | iCalendar feed URL              |
 | `TIMEZONE`     | `Europe/Paris`                       | timezone for date matching      |
 | `CACHE_TTL`    | `5m`                                 | in-memory feed cache duration   |
+
+The sendmail server only starts delivering to the real Gmail server when
+`SMTP_USER` and `SMTP_PASSWORD` are set — without them it answers 500. Export
+them to send real mail locally:
+
+```bash
+SMTP_USER=amapola@example.org SMTP_PASSWORD=your-app-password go run ./cmd/dev
+```
+
+The sendmail tests need no credentials: `go test ./...` speaks to an in-process
+fake SMTP server and asserts the message the function would send.
 
 ## Deploy with OpenTofu
 
@@ -184,10 +292,20 @@ Destroy everything:
 make destroy
 ```
 
-The function is **public** by default (`privacy = "public"`), so no token is
-needed. Set `privacy = "private"` in `infra/terraform.tfvars` (or change the
-default in `infra/variables.tf`) if you want to require Scaleway IAM
-authentication.
+Privacy is per-function in `infra/main.tf`:
+
+- `amapola-distribution` is **public** by default (controlled by the
+  `privacy` variable). Set `privacy = "private"` in `infra/terraform.tfvars`
+  to require Scaleway IAM authentication.
+- `amapola-sendmail` is always **private**.
+
+Before deploying `amapola-sendmail`, set the Gmail app password in
+`infra/terraform.tfvars` (see `infra/terraform.tfvars.example`); it is stored
+on the function as a Scaleway *secret* environment variable. With
+`SMTP_USER`/`SMTP_PASSWORD` unset the function deploys but answers 500.
+
+Calls from the Data Orchestrator workflow are authenticated automatically; no
+token setup is needed (see [Private invocation](#private-invocation)).
 
 ## Data Orchestrator workflow
 
@@ -273,12 +391,15 @@ cron_schedule = {
      source_dir  = "${path.module}/../functions/my-function"
      handler     = "Handle"
      runtime     = "go126"
+     privacy     = "public"            # or "private"
      environment = tomap({})
+     # Anything sensitive goes here: write-only, never shown in the console.
+     secret_environment = tomap({})
    }
    ```
 
 3. Run `make plan && make apply`. The new function is created alongside the
-   existing one, and its URL appears in `tofu -chdir=infra output function_urls`.
+   existing ones, and its URL appears in `tofu -chdir=infra output function_urls`.
 
 ## Notes
 
@@ -295,3 +416,12 @@ cron_schedule = {
 - The zip is built by the `archive_file` **data source** during plan. If you
   split `plan` and `apply` across separate CI jobs, switch it to the
   `archive_file` **resource** so the archive is persisted between the jobs.
+- `amapola-sendmail` uses Gmail's regular SMTP (`smtp.gmail.com:587`, STARTTLS)
+  with an app password, not the Gmail API. The password never crosses the
+  network outside TLS, and is injected as a Scaleway secret environment
+  variable. Gmail requires `from` to be `SMTP_USER` (or a verified alias).
+- Calls from the Data Orchestrator to the private `amapola-sendmail` are
+  authenticated automatically by the platform (same project); this repo
+  provisions no IAM credential for it.
+- The sendmail tests run a fake SMTP server in-process, so they need no real
+  credentials or network access.

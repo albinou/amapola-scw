@@ -7,15 +7,35 @@ provider "scaleway" {
 locals {
   # Add new functions here. Each key becomes the Scaleway function name, and
   # source_dir must point at a Go module whose root contains the handler.
+  # `privacy` and the env maps are per-function: amapola-distribution stays
+  # public, while amapola-sendmail is private because it can send mail.
   functions = {
     amapola-distribution = {
       source_dir = "${path.module}/../functions/amapola-distribution"
       handler    = "Handle"
       runtime    = "go126"
+      privacy    = var.privacy
       environment = tomap({
         CALENDAR_URL = var.calendar_url
         TIMEZONE     = var.timezone
         CACHE_TTL    = "5m"
+      })
+      secret_environment = tomap({})
+    }
+    amapola-sendmail = {
+      source_dir = "${path.module}/../functions/amapola-sendmail"
+      handler    = "Handle"
+      runtime    = "go126"
+      privacy    = "private" # SMTP credentials would be exposed by a public function.
+      environment = tomap({
+        SMTP_HOST = var.smtp_host
+        SMTP_PORT = var.smtp_port
+        SMTP_USER = var.smtp_user
+      })
+      # The Gmail app password is a Scaleway secret environment variable:
+      # write-only on the API and never displayed in the console.
+      secret_environment = var.smtp_password == "" ? tomap({}) : tomap({
+        SMTP_PASSWORD = var.smtp_password
       })
     }
   }
@@ -52,7 +72,7 @@ resource "scaleway_function" "functions" {
   description  = "AMAPOLA function: ${each.key}"
   runtime      = each.value.runtime
   handler      = each.value.handler
-  privacy      = var.privacy
+  privacy      = each.value.privacy
   memory_limit = var.memory_limit
   timeout      = var.timeout
   min_scale    = 0
@@ -62,7 +82,8 @@ resource "scaleway_function" "functions" {
   zip_hash = data.archive_file.functions[each.key].output_base64sha256
   deploy   = true
 
-  environment_variables = each.value.environment
+  environment_variables        = each.value.environment
+  secret_environment_variables = each.value.secret_environment
 }
 
 resource "scaleway_dataorchestrator_workflow" "distribution" {

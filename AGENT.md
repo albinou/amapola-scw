@@ -1,7 +1,8 @@
 # Agent instructions
 
-OpenTofu-managed Scaleway project: one Go serverless function
-(`amapola-distribution`) and a Data Orchestrator workflow that calls it.
+OpenTofu-managed Scaleway project: two Go serverless functions
+(`amapola-distribution` and the private `amapola-sendmail`) and a Data
+Orchestrator workflow that calls the distribution one.
 
 ## Conventions
 
@@ -36,6 +37,25 @@ OpenTofu-managed Scaleway project: one Go serverless function
   from the API. The DSL was simplified to Scaleway's documented patterns (no
   workflow-level `output`, non-empty `catch.do`). A second opinion should not
   re-introduce those constructs or re-diagnose from scratch.
+
+## API contract (`functions/amapola-sendmail`)
+
+- `POST /` with JSON `{from, to, subject, body}` sends one email via regular
+  Gmail SMTP (`smtp.gmail.com:587`, STARTTLS, PLAIN auth) and returns 200 on
+  acceptance. `to` accepts a string or array. Response `{"status":"ok"}`.
+- 400 on validation (missing/`mail.ParseAddress`-invalid from/to, empty
+  subject/body, CR/LF in any header field, unknown JSON field, body > 1 MiB);
+  502 on SMTP refusal/failure; 500 only when `SMTP_USER`/`SMTP_PASSWORD` unset.
+  `GET /healthz` → 200, `OPTIONS` → 204.
+- Gmail requires `from` == the authenticated account (or a verified alias).
+- Infra: `privacy = "private"` hardcoded per-function in `infra/main.tf`.
+  `SMTP_PASSWORD` from `var.smtp_password` goes through
+  `secret_environment_variables` (write-only), never plain
+  `environment_variables`. No IAM client credential is provisioned: Data
+  Orchestrator's `serverless_function` call authenticates automatically as long
+  as workflow and function share a project. Never put credentials in plain env
+  vars or the README.
+- Tests use an in-process fake SMTP server: no real credentials or network.
 
 ## Validation
 

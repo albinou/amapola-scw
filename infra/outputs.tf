@@ -10,6 +10,11 @@ output "distribution_url" {
   value       = "https://${scaleway_function.functions["amapola-distribution"].domain_name}"
 }
 
+output "sendmail_url" {
+  description = "URL of the private AMAPOLA email function."
+  value       = "https://${scaleway_function.functions["amapola-sendmail"].domain_name}"
+}
+
 output "distribution_function_id" {
   description = "Scaleway function ID, as referenced by Data Orchestrator."
   value       = local.distribution_function_id

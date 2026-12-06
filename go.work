@@ -1,3 +1,6 @@
 go 1.26
 
-use ./functions/amapola-distribution
+use (
+	./functions/amapola-distribution
+	./functions/amapola-sendmail
+)

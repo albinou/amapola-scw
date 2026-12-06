@@ -35,7 +35,7 @@ variable "timezone" {
 }
 
 variable "privacy" {
-  description = "Function privacy: public or private."
+  description = "Privacy of the amapola-distribution function (public or private). amapola-sendmail is always private."
   type        = string
   default     = "public"
 
@@ -43,6 +43,36 @@ variable "privacy" {
     condition     = contains(["public", "private"], var.privacy)
     error_message = "privacy must be either public or private."
   }
+}
+
+variable "smtp_host" {
+  description = "SMTP server host used by amapola-sendmail (regular Gmail SMTP)."
+  type        = string
+  default     = "smtp.gmail.com"
+}
+
+variable "smtp_port" {
+  description = "SMTP server port used by amapola-sendmail (STARTTLS)."
+  type        = string
+  default     = "587"
+
+  validation {
+    condition     = try(tonumber(var.smtp_port), 0) >= 1 && try(tonumber(var.smtp_port), 0) <= 65535
+    error_message = "smtp_port must be a TCP port between 1 and 65535."
+  }
+}
+
+variable "smtp_user" {
+  description = "Gmail address that authenticates to SMTP. Gmail only accepts mail whose From matches this account (or a verified alias)."
+  type        = string
+  default     = "amapola@example.org"
+}
+
+variable "smtp_password" {
+  description = "Gmail app password for smtp_user. Stored as a Scaleway secret environment variable on amapola-sendmail."
+  type        = string
+  sensitive   = true
+  default     = ""
 }
 
 variable "memory_limit" {
