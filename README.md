@@ -362,10 +362,30 @@ Privacy is per-function in `infra/main.tf`:
   to require Scaleway IAM authentication.
 - `amapola-sendmail` is always **private**.
 
-Before deploying `amapola-sendmail`, set the Gmail app password in
-`infra/terraform.tfvars` (see `infra/terraform.tfvars.example`); it is stored
-on the function as a Scaleway *secret* environment variable. With
+Before deploying `amapola-sendmail`, set the Gmail app password: either in
+`infra/terraform.tfvars` (see `infra/terraform.tfvars.example`) or via the
+`TF_VAR_smtp_password` environment variable (see below). Either way it is
+stored on the function as a Scaleway *secret* environment variable. With
 `SMTP_USER`/`SMTP_PASSWORD` unset the function deploys but answers 500.
+
+### Exporting `smtp_password` from the shell
+
+Any OpenTofu variable can be supplied as `TF_VAR_<name>` before running
+`make apply`, without touching `terraform.tfvars`. `read -s` prompts for the
+password so it never lands in shell history:
+
+```bash
+read -s TF_VAR_smtp_password
+export TF_VAR_smtp_password
+make apply
+unset TF_VAR_smtp_password
+```
+
+**Precedence caveat:** `terraform.tfvars` wins over `TF_VAR_` variables, so
+leave `smtp_password` commented out in `infra/terraform.tfvars` (as in
+`terraform.tfvars.example`) when you want the shell variable to take effect.
+The value is `sensitive` in OpenTofu and write-only on the Scaleway API, so it
+is never displayed, and `unset` after `make apply` clears it from your shell.
 
 Calls from the Data Orchestrator workflow are authenticated automatically; no
 token setup is needed (see [Private invocation](#private-invocation)).
