@@ -111,33 +111,65 @@ func TestHandleRegularDistribution(t *testing.T) {
 	if ev.UID != "regular-1@google.com" {
 		t.Errorf("uid = %s", ev.UID)
 	}
+	if ev.Type != TypeDistribution {
+		t.Errorf("type = %q, want %q", ev.Type, TypeDistribution)
+	}
+	if ev.AllDay {
+		t.Error("all_day should be false")
+	}
 	want := []string{"🥬 paniers légumes", "🥔 pommes de terre", "🍞 pain"}
 	if !reflect.DeepEqual(ev.Description, want) {
 		t.Errorf("description = %#v, want %#v", ev.Description, want)
 	}
 }
 
-func TestHandleIgnoresCancellation(t *testing.T) {
+func TestHandleCancellationTypedOther(t *testing.T) {
 	cal := &testCalendar{body: readFixture(t)}
 	s := newTestServer(t, cal)
 
 	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-30")
-	if rr.Code != http.StatusNotFound {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 	resp := decodeResponse(t, rr)
-	if len(resp.Events) != 0 {
-		t.Errorf("got %d events, want 0", len(resp.Events))
+	if len(resp.Events) != 1 {
+		t.Fatalf("got %d events, want 1", len(resp.Events))
+	}
+	if got := resp.Events[0].UID; got != "cancel-1@google.com" {
+		t.Errorf("uid = %s", got)
+	}
+	if got := resp.Events[0].Type; got != TypeOther {
+		t.Errorf("type = %q, want %q", got, TypeOther)
 	}
 }
 
-func TestHandleIgnoresPlainTitle(t *testing.T) {
+func TestHandlePlainDistribution(t *testing.T) {
 	cal := &testCalendar{body: readFixture(t)}
 	s := newTestServer(t, cal)
 
 	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-10")
-	if rr.Code != http.StatusNotFound {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if len(resp.Events) != 1 {
+		t.Fatalf("got %d events, want 1", len(resp.Events))
+	}
+	if got := resp.Events[0].UID; got != "plain-1@google.com" {
+		t.Errorf("uid = %s", got)
+	}
+	if got := resp.Events[0].Type; got != TypeDistribution {
+		t.Errorf("type = %q, want %q", got, TypeDistribution)
+	}
+}
+
+func TestHandleEmptyDate(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-04")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body = %s", rr.Code, rr.Body.String())
 	}
 	resp := decodeResponse(t, rr)
 	if len(resp.Events) != 0 {
@@ -145,17 +177,76 @@ func TestHandleIgnoresPlainTitle(t *testing.T) {
 	}
 }
 
-func TestHandleNotFound(t *testing.T) {
+func TestHandleAllDay(t *testing.T) {
 	cal := &testCalendar{body: readFixture(t)}
 	s := newTestServer(t, cal)
 
-	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-04")
-	if rr.Code != http.StatusNotFound {
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-06-28")
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 	resp := decodeResponse(t, rr)
-	if len(resp.Events) != 0 {
-		t.Errorf("got %d events, want 0", len(resp.Events))
+	if len(resp.Events) != 1 {
+		t.Fatalf("got %d events, want 1", len(resp.Events))
+	}
+	ev := resp.Events[0]
+	if ev.UID != "allday-1@google.com" {
+		t.Errorf("uid = %s", ev.UID)
+	}
+	if !ev.AllDay {
+		t.Error("all_day should be true")
+	}
+	if ev.Start != "2026-06-28" {
+		t.Errorf("start = %s, want date-only 2026-06-28", ev.Start)
+	}
+	if got := ev.Type; got != TypeOther {
+		t.Errorf("type = %q, want %q", got, TypeOther)
+	}
+}
+
+func TestHandleAllEventsOrdering(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-13")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+
+	var gotUIDs []string
+	wantTypes := []string{TypeOther, TypeVisite, TypeAtelier, TypeDistribution}
+	for i, ev := range resp.Events {
+		gotUIDs = append(gotUIDs, ev.UID)
+		if got := ev.Type; got != wantTypes[i] {
+			t.Errorf("event %d type = %q, want %q", i, got, wantTypes[i])
+		}
+	}
+	wantUIDs := []string{
+		"allday-2@google.com", // all-day sorts first (00:00)
+		"multi-visite-1@google.com",
+		"multi-atelier-1@google.com",
+		"multi-distribution-1@google.com",
+	}
+	if !reflect.DeepEqual(gotUIDs, wantUIDs) {
+		t.Errorf("order = %#v, want %#v", gotUIDs, wantUIDs)
+	}
+}
+
+func TestHandleAperoPotSingleWord(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-11")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if len(resp.Events) != 1 {
+		t.Fatalf("got %d events, want 1", len(resp.Events))
+	}
+	if got := resp.Events[0].Type; got != TypeApero {
+		t.Errorf("type = %q, want %q", got, TypeApero)
 	}
 }
 

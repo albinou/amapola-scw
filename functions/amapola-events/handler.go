@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -116,11 +117,8 @@ func (s *Server) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	matches := make([]Event, 0, 1)
+	matches := make([]Event, 0, 2)
 	for _, ev := range events {
-		if !isDistribution(ev.Summary) {
-			continue
-		}
 		if eventDate(ev, loc) == date {
 			matches = append(matches, ev)
 		}
@@ -139,10 +137,8 @@ func (s *Server) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	if len(resp.Events) == 0 {
-		writeJSON(w, http.StatusNotFound, resp)
-		return
-	}
+	// A valid date always returns 200; an empty list simply means no event
+	// that day.
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -179,10 +175,41 @@ func eventDate(ev Event, loc *time.Location) string {
 	return ev.Start.In(loc).Format("2006-01-02")
 }
 
-const distributionSummary = "🍀 Distribution AMAPOLA"
+// Event types exposed in the API. The type is inferred from the event SUMMARY
+// by keyword matching (see eventType).
+const (
+	TypeDistribution = "distribution"
+	TypeApero        = "apéro"
+	TypeVisite       = "visite"
+	TypeAtelier      = "atelier"
+	TypeOther        = "other"
+)
 
-func isDistribution(summary string) bool {
-	return strings.TrimSpace(summary) == distributionSummary
+var wordBoundaryPot = regexp.MustCompile(`(?i)\bpot\b`)
+
+// eventType infers an event's type from its SUMMARY. Cancellation notices
+// ("pas de distribution"…) are deliberately NOT typed "distribution", so they
+// are not mistaken for a real distribution downstream.
+func eventType(summary string) string {
+	s := strings.ToLower(strings.TrimSpace(summary))
+	switch {
+	case strings.Contains(s, "pas de distribution"):
+		return TypeOther
+	case strings.Contains(s, "distribution"):
+		return TypeDistribution
+	case strings.Contains(s, "apéro"):
+		return TypeApero
+	case strings.Contains(s, "visite"):
+		return TypeVisite
+	case strings.Contains(s, "atelier"):
+		return TypeAtelier
+	case wordBoundaryPot.MatchString(s):
+		// "Pot AMAPOLA" / "Pot festif" are social apéros; word boundaries keep
+		// "Potager" (and "pote") from matching.
+		return TypeApero
+	default:
+		return TypeOther
+	}
 }
 
 func (s *Server) events(ctx context.Context) ([]Event, error) {
@@ -246,11 +273,11 @@ type calendarResponse struct {
 	Events   []eventResponse `json:"events"`
 }
 
-// all_day is kept for API compatibility. Only timed 🍀 Distribution AMAPOLA
-// events are supported, so it is always false.
+// all_day flags all-day (VALUE=DATE) events; timed events are always false.
 type eventResponse struct {
 	UID         string   `json:"uid"`
 	Summary     string   `json:"summary"`
+	Type        string   `json:"type"`
 	Start       string   `json:"start,omitempty"`
 	End         string   `json:"end,omitempty"`
 	AllDay      bool     `json:"all_day"`
@@ -261,13 +288,23 @@ func toEventResponse(ev Event, loc *time.Location) eventResponse {
 	resp := eventResponse{
 		UID:         ev.UID,
 		Summary:     ev.Summary,
+		Type:        eventType(ev.Summary),
+		AllDay:      ev.AllDay,
 		Description: DescriptionItems(ev.Description),
 	}
 	if !ev.Start.IsZero() {
-		resp.Start = ev.Start.In(loc).Format(time.RFC3339)
+		if ev.AllDay {
+			resp.Start = ev.Start.In(loc).Format("2006-01-02")
+		} else {
+			resp.Start = ev.Start.In(loc).Format(time.RFC3339)
+		}
 	}
 	if !ev.End.IsZero() {
-		resp.End = ev.End.In(loc).Format(time.RFC3339)
+		if ev.AllDay {
+			resp.End = ev.End.In(loc).Format("2006-01-02")
+		} else {
+			resp.End = ev.End.In(loc).Format(time.RFC3339)
+		}
 	}
 	return resp
 }

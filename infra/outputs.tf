@@ -5,9 +5,9 @@ output "function_urls" {
   }
 }
 
-output "distribution_url" {
-  description = "URL of the AMAPOLA distribution function."
-  value       = "https://${scaleway_function.functions["amapola-distribution"].domain_name}"
+output "events_url" {
+  description = "URL of the AMAPOLA events function."
+  value       = "https://${scaleway_function.functions["amapola-events"].domain_name}"
 }
 
 output "sendmail_url" {
@@ -15,12 +15,12 @@ output "sendmail_url" {
   value       = "https://${scaleway_function.functions["amapola-sendmail"].domain_name}"
 }
 
-output "distribution_function_id" {
+output "events_function_id" {
   description = "Scaleway function ID, as referenced by Data Orchestrator."
-  value       = local.distribution_function_id
+  value       = local.events_function_id
 }
 
-output "distribution_workflow_id" {
-  description = "ID of the AMAPOLA distribution Data Orchestrator workflow."
-  value       = scaleway_dataorchestrator_workflow.distribution.id
+output "events_workflow_id" {
+  description = "ID of the AMAPOLA events Data Orchestrator workflow."
+  value       = scaleway_dataorchestrator_workflow.events.id
 }

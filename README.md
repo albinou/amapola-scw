@@ -3,11 +3,12 @@
 Serverless functions for the AMAPOLA calendar, deployed on Scaleway with
 OpenTofu.
 
-- `amapola-distribution` takes a date and returns the content of the matching
-  **🍀 Distribution AMAPOLA** event from the AMAPOLA public Google Calendar feed.
-  The feed URL lives only in `infra/terraform.tfvars` (`calendar_url`, gitignored)
-  and is injected as the `CALENDAR_URL` environment variable — no calendar link
-  appears in the repository.
+- `amapola-events` takes a date and returns **every event** of that day, each
+  with an inferred `type` (`distribution`, `apéro`, `visite`, `atelier`,
+  `other`), from the AMAPOLA public Google Calendar feed. The feed URL lives
+  only in `infra/terraform.tfvars` (`calendar_url`, gitignored) and is injected
+  as the `CALENDAR_URL` environment variable — no calendar link appears in the
+  repository.
 - `amapola-sendmail` sends one email through regular Gmail SMTP. It is
   **private** and takes `from`, `to`, `subject` and `body` in a JSON POST body.
 
@@ -23,10 +24,10 @@ same code as a Serverless Container instead.
 
 ```text
 functions/
-├── amapola-distribution/
+├── amapola-events/
 │   ├── go.mod
-│   ├── handler.go          # HTTP handler, routing, cache
-│   ├── ics.go              # iCalendar parser
+│   ├── handler.go          # HTTP handler, routing, cache, event types
+│   ├── ics.go              # iCalendar parser (timed + all-day)
 │   ├── text.go             # HTML <li> description → []string
 │   ├── cmd/dev/main.go     # local server (not deployed)
 │   └── testdata/sample.ics # test fixture
@@ -41,7 +42,7 @@ infra/
 ├── variables.tf
 ├── outputs.tf
 └── workflows/
-    └── amapola-distribution.yaml # Data Orchestrator DSL
+    └── amapola-events.yaml # Data Orchestrator DSL
 ```
 
 Each function is its own Go module under `functions/`. The zip uploaded to
@@ -55,7 +56,7 @@ excluded.
 The date is interpreted in `Europe/Paris`. If `date` is omitted, the current
 date in Paris is used. `GET /YYYY-MM-DD` is also accepted.
 
-#### 200 — regular distribution
+#### 200 — events of the day (all types)
 
 ```json
 {
@@ -65,6 +66,7 @@ date in Paris is used. `GET /YYYY-MM-DD` is also accepted.
     {
       "uid": "30cku4896aoa3gsdeoa1ak7g0s@google.com",
       "summary": "🍀 Distribution AMAPOLA",
+      "type": "distribution",
       "start": "2026-12-02T18:45:00+01:00",
       "end": "2026-12-02T20:00:00+01:00",
       "all_day": false,
@@ -74,14 +76,25 @@ date in Paris is used. `GET /YYYY-MM-DD` is also accepted.
 }
 ```
 
-Only events whose summary is exactly `🍀 Distribution AMAPOLA` are returned.
-Plain `Distribution AMAPOLA` events and the `⚠️` variants (cancellation or
-double distribution) are ignored, so those dates return a 404.
+Every event of the date is returned, ordered by start time (`all_day` summer
+days first, then earliest first). Each event carries a `type` inferred from
+its summary by keyword matching:
 
-`all_day` is kept for API compatibility and is always `false`: only timed, UTC
-events with the 🍀 title are supported.
+| Type           | Summary matches                                    |
+| -------------- | -------------------------------------------------- |
+| `distribution` | contains "distribution" (`🍀 Distribution AMAPOLA`, plain `Distribution AMAPOLA`, `⚠️ Double distribution AMAPOLA`, …) |
+| `apéro`        | contains "apéro" (`Amapéro visio`, `Apéro AMAPOLA`) or the whole word "pot" (`🍻 Pot AMAPOLA`, `🥂 Pot festif AMAPOLA`) |
+| `visite`       | contains "visite" (`🍎🍐 Visite du verger…`)       |
+| `atelier`      | contains "atelier" (`🥗 Atelier…`)                 |
+| `other`        | anything else — including cancellations (`⚠️ Pas de distribution AMAPOLA`, `⚠️ PAS de distribution AMAPOLA`, `ATTENTION ⚠️ - Pas de distribution AMAPOLA`), so a cancelled day is never mistaken for a real distribution |
 
-#### 404 — no supported distribution that day
+"Potager" and "pote" do **not** match the whole word "pot". All-day
+(`VALUE=DATE`) events are included with `all_day: true` and date-only
+`start`/`end`.
+
+#### 200 — no events that day
+
+Any valid date returns 200; an empty list simply means nothing is scheduled:
 
 ```json
 {"date":"2026-12-04","timezone":"Europe/Paris","events":[]}
@@ -180,7 +193,7 @@ long as the workflow and the function are in the same project (they are — both
 live in the `amapola` project).
 
 To call it from a workflow, use the same DSL shape as
-`infra/workflows/amapola-distribution.yaml`:
+`infra/workflows/amapola-events.yaml`:
 
 ```yaml
 do:
@@ -198,7 +211,7 @@ do:
 ```
 
 The `__FUNCTION_ID__`/`__FUNCTION_REGION__` placeholders are patched at plan
-time, exactly like the distribution workflow (with the function's bare UUID and
+time, exactly like the events workflow (with the function's bare UUID and
 `var.region`).
 
 A client **outside** data orchestration (local script, external service) would
@@ -233,7 +246,7 @@ the VS Code Go extension discover them when you open the repository root.
 
 ```bash
 make test
-make dev                     # amapola-distribution on :8080
+make dev                     # amapola-events on :8080
 FUNCTION=amapola-sendmail make dev   # amapola-sendmail on :8080
 ```
 
@@ -241,11 +254,11 @@ Then:
 
 ```bash
 curl 'http://localhost:8080/?date=2026-12-02'
-curl 'http://localhost:8080/?date=2026-12-30'   # 404 (cancellation ignored)
-curl 'http://localhost:8080/?date=2026-12-04'   # 404
+curl 'http://localhost:8080/?date=2026-12-30'   # 200: cancelled day, typed "other"
+curl 'http://localhost:8080/?date=2026-12-04'   # 200: {"events": []}
 ```
 
-The distribution server fetches the public Google Calendar feed.
+The events server fetches the public Google Calendar feed.
 `CALENDAR_URL` has **no compiled-in default**, so export it for local runs
 (e.g. the `calendar_url` value from `infra/terraform.tfvars`); without it the
 server answers 502 `calendar unavailable`. Environment variables understood by
@@ -277,7 +290,7 @@ make apply
 ```
 
 `make plan` and `make apply` run the Go tests first. The `archive_file` data
-source builds `infra/.build/amapola-distribution.zip` during plan, and the
+source builds `infra/.build/amapola-events.zip` during plan, and the
 function is deployed when `zip_hash` changes.
 
 `project_id`, `amapola_email`, `email_recipient` and `calendar_url` have **no
@@ -289,13 +302,13 @@ the calendar feed URL) never land in the repository.
 Show the URL:
 
 ```bash
-tofu -chdir=infra output -raw distribution_url
+tofu -chdir=infra output -raw events_url
 ```
 
 Invoke it:
 
 ```bash
-curl "$(tofu -chdir=infra output -raw distribution_url)/?date=2026-12-02"
+curl "$(tofu -chdir=infra output -raw events_url)/?date=2026-12-02"
 ```
 
 Destroy everything:
@@ -306,7 +319,7 @@ make destroy
 
 Privacy is per-function in `infra/main.tf`:
 
-- `amapola-distribution` is **public** by default (controlled by the
+- `amapola-events` is **public** by default (controlled by the
   `privacy` variable). Set `privacy = "private"` in `infra/terraform.tfvars`
   to require Scaleway IAM authentication.
 - `amapola-sendmail` is always **private**.
@@ -321,38 +334,28 @@ token setup is needed (see [Private invocation](#private-invocation)).
 
 ## Data Orchestrator workflow
 
-`infra/workflows/amapola-distribution.yaml` defines a Data Orchestrator
-workflow that calls both functions and returns the distribution result. It is
-managed by the `scaleway_dataorchestrator_workflow.distribution` resource, so
-it is created by `make apply`:
+`infra/workflows/amapola-events.yaml` defines a Data Orchestrator workflow
+that calls both functions and returns the events content. It is managed by the
+`scaleway_dataorchestrator_workflow.events` resource, so it is created by
+`make apply`:
 
 ```yaml
 do:
-  - getDistribution:
-      try:
-        - fetchDistribution:
-            call: serverless_function
-            with:
-              id: "__FUNCTION_ID__"
-              region: "__FUNCTION_REGION__"
-              method: GET
-              # TEST OVERRIDE: remove to go back to "today"
-              query:
-                date: "2026-12-09"
-      catch:
-        errors:
+  - getEvents:
+      - fetchEvents:
+          call: serverless_function
           with:
-            status: 404
-        as: error
-        do:
-          - noDistribution:
-              set:
-                events: []
+            id: "__FUNCTION_ID__"
+            region: "__FUNCTION_REGION__"
+            method: GET
+            # TEST OVERRIDE: remove to go back to "today"
+            query:
+              date: "2026-12-09"
 
   - routeDistribution:
       switch:
         - hasDistribution:
-            when: .events | length > 0
+            when: '.events | map(select(.type == "distribution")) | length > 0'
             then: sendDistributionEmail
         - default:
             then: sendNoDistributionEmail
@@ -369,7 +372,7 @@ do:
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
           subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
-          body: "${ .events[0] ... }"   # date/heure + contenu du panier
+          body: '${ (.events | map(select(.type == "distribution")))[0] ... }'
       output:
         as: '$input + { email: . }'
       then: done
@@ -394,28 +397,33 @@ do:
         status: done
 ```
 
-> **Step-5 version: email in both cases.** A `serverless_function` call's output
+> **Email in both cases.** A `serverless_function` call's output
 > *replaces* the workflow data, so each email task merges its result back with
-> `output.as` (`$input + { email: . }`) and the distribution content survives in
+> `output.as` (`$input + { email: . }`) and the events content survives in
 > the output. Both branches send a real email — the difference is only the
 > subject/body.
 
-- **Date: pinned to `2026-12-09` for testing.** The `fetchDistribution` task
+- **Date: pinned to `2026-12-09` for testing.** The `fetchEvents` task
   passes `?date=2026-12-09` so runs are deterministic. Remove the `query`
   block to restore the normal behaviour: no date is sent, and the function
   resolves "today" in `Europe/Paris` itself, which is DST-correct (computing
   the date in the DSL would use UTC and be wrong between midnight and
   01:00/02:00 Paris time).
-- **404 is caught.** Most days have no distribution, so the call would otherwise
-  fail the run. The catch clause turns that into a successful run with
-  `{"events": []}`.
-- **An email is sent in both cases.** The `switch` on `.events | length > 0`
-  chooses which email to send:
+- **The workflow only cares about `type == "distribution"`.** The function
+  returns every event of the day, each with a `type`. The `switch` filters
+  them with jq `map(select(.type == "distribution"))`, so apéros, visites,
+  ateliers, "other" events and cancelled
+  distributions (typed `other`) are ignored and never trigger a reminder
+  email.
+- **No 404 to catch anymore.** The function returns 200 with `{"events": []}`
+  on a day with no events, so the previous catch clause is gone.
+- **An email is sent in both cases.** The `switch` on the filtered count
+  (`> 0`) chooses which email to send:
   - **Distribution day** → `sendDistributionEmail`. The subject and body are
     composed at runtime from the event data via whole-value `${ }`
     expressions — subject `🍀 Distribution AMAPOLA (2026-12-09)`, and the
-    body renders the date, start time and the **panier items** from
-    `events[].description`:
+    body renders the date, start time and the **panier items** from the first
+    distribution event's `description`:
 
     ```text
     Rendez-vous le 2026-12-09 à 18:45 (Europe/Paris).
@@ -428,10 +436,10 @@ do:
 
   - **No-distribution day** → `sendNoDistributionEmail`: subject "AMAPOLA –
     Pas de distribution", body "Aucune distribution n'est prévue aujourd'hui."
-- **Distribution content recorded.** Both email tasks use `output.as` to keep
+- **Events content recorded.** Both email tasks use `output.as` to keep
   the GET response (`date`, `timezone`, `events`) in the final output next to
   `email: {"status":"ok"}` and `status: "done"`; on a no-distribution day the
-  output is `{events: [], email: ..., status: "done"}`.
+  output is `{events: [...], email: ..., status: "done"}`.
 - **`then` must name a task.** Never use a flow-directive keyword like `end`;
   the DOR runtime reports `flow directive target not found`. Add a terminal
   task instead.
@@ -453,8 +461,8 @@ may live in another region.
 Show the IDs:
 
 ```bash
-tofu -chdir=infra output -raw distribution_function_id
-tofu -chdir=infra output -raw distribution_workflow_id
+tofu -chdir=infra output -raw events_function_id
+tofu -chdir=infra output -raw events_workflow_id
 ```
 
 The workflow has no schedule. Trigger it manually from the console or add a
@@ -506,8 +514,9 @@ cron_schedule = {
   permissions; it only needs outbound HTTPS access.
 - Dates are matched by the event start date in `Europe/Paris`. The feed has no
   recurring events, so no RRULE expansion is needed.
-- The parser only accepts UTC `DTSTART`/`DTEND` values. All-day and `TZID`
-  events (none of which use the 🍀 title) are skipped without failing the feed.
+- The parser accepts UTC `DTSTART`/`DTEND` values and all-day (`VALUE=DATE`)
+  events. `TZID` events are still skipped without failing the feed (their
+  DTSTART cannot be parsed).
 - The in-memory cache is per instance and is lost on cold start. That is fine
   for a feed that changes a few times per week.
 - OpenTofu state is local (`infra/terraform.tfstate`). For CI, add an S3

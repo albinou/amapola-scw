@@ -14,11 +14,13 @@ type Event struct {
 	Description string
 	Start       time.Time
 	End         time.Time
+	AllDay      bool
 }
 
-// ParseCalendar parses the iCalendar feed and returns the VEVENTs with a UTC
-// DTSTART. Events using all-day dates or TZID are skipped: the distribution
-// events supported by this function always use UTC timestamps.
+// ParseCalendar parses the iCalendar feed and returns the VEVENTs. Timed
+// events use UTC DTSTART/DTEND; all-day events (VALUE=DATE) are parsed as
+// midnight UTC and flagged with AllDay. TZID events are still skipped: their
+// DTSTART cannot be parsed and they are not among the supported summaries.
 func ParseCalendar(r io.Reader) ([]Event, error) {
 	lines, err := unfold(r)
 	if err != nil {
@@ -72,7 +74,7 @@ func unfold(r io.Reader) ([]string, error) {
 func buildEvent(lines []string) (Event, bool) {
 	var ev Event
 	for _, line := range lines {
-		name, value := parseLine(line)
+		name, value, dateValue := parseLine(line)
 		switch name {
 		case "UID":
 			ev.UID = strings.TrimSpace(value)
@@ -81,12 +83,27 @@ func buildEvent(lines []string) (Event, bool) {
 		case "DESCRIPTION":
 			ev.Description = unescapeText(value)
 		case "DTSTART":
+			if dateValue {
+				t, err := time.Parse("20060102", strings.TrimSpace(value))
+				if err != nil {
+					return Event{}, false
+				}
+				ev.Start = t
+				ev.AllDay = true
+				continue
+			}
 			t, err := time.Parse("20060102T150405Z", strings.TrimSpace(value))
 			if err != nil {
 				return Event{}, false
 			}
 			ev.Start = t
 		case "DTEND":
+			if dateValue {
+				if t, err := time.Parse("20060102", strings.TrimSpace(value)); err == nil {
+					ev.End = t
+				}
+				continue
+			}
 			if t, err := time.Parse("20060102T150405Z", strings.TrimSpace(value)); err == nil {
 				ev.End = t
 			}
@@ -98,15 +115,29 @@ func buildEvent(lines []string) (Event, bool) {
 	return ev, true
 }
 
-func parseLine(line string) (name, value string) {
+// parseLine splits a folded ICS line into its property name (with parameters
+// stripped), value, and whether the property is a DATE value (VALUE=DATE,
+// used by all-day events).
+func parseLine(line string) (name, value string, dateValue bool) {
 	left, value, ok := strings.Cut(line, ":")
 	if !ok {
-		return "", ""
+		return "", "", false
 	}
 	if i := strings.IndexByte(left, ';'); i >= 0 {
+		dateValue = hasDateParam(left[i+1:])
 		left = left[:i]
 	}
-	return strings.ToUpper(strings.TrimSpace(left)), value
+	return strings.ToUpper(strings.TrimSpace(left)), value, dateValue
+}
+
+func hasDateParam(params string) bool {
+	for _, p := range strings.Split(params, ";") {
+		k, v, ok := strings.Cut(p, "=")
+		if ok && strings.EqualFold(k, "VALUE") && strings.EqualFold(v, "DATE") {
+			return true
+		}
+	}
+	return false
 }
 
 func unescapeText(s string) string {

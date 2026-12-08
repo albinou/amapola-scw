@@ -1,4 +1,4 @@
-module github.com/albinou/amapola-scw/functions/amapola-distribution
+module github.com/albinou/amapola-scw/functions/amapola-events
 
 // Scaleway Functions' newest Go runtime is go126 (Go 1.26).
 // Keep the language version at 1.26 so the function builds on Scaleway.

@@ -7,11 +7,11 @@ provider "scaleway" {
 locals {
   # Add new functions here. Each key becomes the Scaleway function name, and
   # source_dir must point at a Go module whose root contains the handler.
-  # `privacy` and the env maps are per-function: amapola-distribution stays
-  # public, while amapola-sendmail is private because it can send mail.
+  # `privacy` and the env maps are per-function: amapola-events stays public,
+  # while amapola-sendmail is private because it can send mail.
   functions = {
-    amapola-distribution = {
-      source_dir = "${path.module}/../functions/amapola-distribution"
+    amapola-events = {
+      source_dir = "${path.module}/../functions/amapola-events"
       handler    = "Handle"
       runtime    = "go126"
       privacy    = var.privacy
@@ -42,8 +42,8 @@ locals {
 
   # scaleway_function.id is "{region}/{uuid}", but Data Orchestrator expects
   # the bare function UUID.
-  distribution_function_id = element(
-    split("/", scaleway_function.functions["amapola-distribution"].id),
+  events_function_id = element(
+    split("/", scaleway_function.functions["amapola-events"].id),
     1,
   )
   sendmail_function_id = element(
@@ -90,9 +90,9 @@ resource "scaleway_function" "functions" {
   secret_environment_variables = each.value.secret_environment
 }
 
-resource "scaleway_dataorchestrator_workflow" "distribution" {
-  name        = "amapola-distribution"
-  description = "Fetch today's AMAPOLA distribution from the amapola-distribution function."
+resource "scaleway_dataorchestrator_workflow" "events" {
+  name        = "amapola-events"
+  description = "Fetch today's events from the amapola-events function and email the configured recipient about distributions."
 
   # Data Orchestrator only supports fr-par for now, while var.region may target
   # another region for the functions.
@@ -106,9 +106,9 @@ resource "scaleway_dataorchestrator_workflow" "distribution" {
         replace(
           replace(
             replace(
-              file("${path.module}/workflows/amapola-distribution.yaml"),
+              file("${path.module}/workflows/amapola-events.yaml"),
               "__FUNCTION_ID__",
-              local.distribution_function_id,
+              local.events_function_id,
             ),
             "__FUNCTION_REGION__",
             var.region,

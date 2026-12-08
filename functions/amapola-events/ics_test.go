@@ -15,7 +15,8 @@ func paris(t *testing.T) *time.Location {
 	return loc
 }
 
-func TestParseCalendar(t *testing.T) {
+func parseFixture(t *testing.T) ([]Event, map[string]Event) {
+	t.Helper()
 	f, err := os.Open("testdata/sample.ics")
 	if err != nil {
 		t.Fatal(err)
@@ -26,13 +27,17 @@ func TestParseCalendar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCalendar: %v", err)
 	}
-	if len(events) != 6 {
-		t.Fatalf("got %d events, want 6", len(events))
-	}
-
 	byUID := make(map[string]Event, len(events))
 	for _, ev := range events {
 		byUID[ev.UID] = ev
+	}
+	return events, byUID
+}
+
+func TestParseCalendar(t *testing.T) {
+	events, byUID := parseFixture(t)
+	if len(events) != 15 {
+		t.Fatalf("got %d events, want 15", len(events))
 	}
 
 	regular, ok := byUID["regular-1@google.com"]
@@ -45,9 +50,8 @@ func TestParseCalendar(t *testing.T) {
 	if regular.Description == "" {
 		t.Error("regular event has no description")
 	}
-
-	if _, ok := byUID["allday-1@google.com"]; ok {
-		t.Error("all-day event should be skipped")
+	if regular.AllDay {
+		t.Error("regular event should not be all-day")
 	}
 
 	late := byUID["late-1@google.com"]
@@ -56,26 +60,34 @@ func TestParseCalendar(t *testing.T) {
 	}
 }
 
-func TestEventDate(t *testing.T) {
-	f, err := os.Open("testdata/sample.ics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
+func TestParseAllDay(t *testing.T) {
+	_, byUID := parseFixture(t)
 
-	events, err := ParseCalendar(f)
-	if err != nil {
-		t.Fatal(err)
+	allday, ok := byUID["allday-1@google.com"]
+	if !ok {
+		t.Fatal("all-day event not found")
 	}
-	byUID := make(map[string]Event, len(events))
-	for _, ev := range events {
-		byUID[ev.UID] = ev
+	if !allday.AllDay {
+		t.Error("all-day event should be flagged AllDay")
 	}
+	if got := allday.Start.UTC().Format("2006-01-02"); got != "2026-06-28" {
+		t.Errorf("all-day start = %s, want 2026-06-28", got)
+	}
+	if got := allday.End.UTC().Format("2006-01-02"); got != "2026-06-29" {
+		t.Errorf("all-day end = %s, want 2026-06-29", got)
+	}
+}
+
+func TestEventDate(t *testing.T) {
+	_, byUID := parseFixture(t)
 
 	if got := eventDate(byUID["regular-1@google.com"], paris(t)); got != "2026-12-02" {
 		t.Errorf("regular date = %s", got)
 	}
 	if got := eventDate(byUID["late-1@google.com"], paris(t)); got != "2026-12-03" {
 		t.Errorf("late date = %s", got)
+	}
+	if got := eventDate(byUID["allday-1@google.com"], paris(t)); got != "2026-06-28" {
+		t.Errorf("all-day date = %s", got)
 	}
 }

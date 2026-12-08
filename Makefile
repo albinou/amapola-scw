@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 FUNCTIONS_DIR := functions
-FUNCTION      ?= amapola-distribution
+FUNCTION      ?= amapola-events
 FUNCTION_DIR  := $(FUNCTIONS_DIR)/$(FUNCTION)
 INFRA_DIR     := infra
 
@@ -17,7 +17,7 @@ help:
 	@echo "  apply     test + tofu apply"
 	@echo "  destroy   tofu destroy"
 	@echo "  output    Show tofu outputs"
-	@echo "  dev       Run FUNCTION locally on :8080 (default: amapola-distribution)"
+	@echo "  dev       Run FUNCTION locally on :8080 (default: amapola-events)"
 	@echo "  clean     Remove generated zips"
 
 test:

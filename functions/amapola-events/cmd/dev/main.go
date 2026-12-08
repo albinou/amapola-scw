@@ -4,7 +4,7 @@ import (
 	"log"
 	"net/http"
 
-	handler "github.com/albinou/amapola-scw/functions/amapola-distribution"
+	handler "github.com/albinou/amapola-scw/functions/amapola-events"
 )
 
 func main() {

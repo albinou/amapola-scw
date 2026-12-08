@@ -1,51 +1,39 @@
 document:
   dsl: '1.0.3'
   namespace: amapola
-  name: amapola-distribution
+  name: amapola-events
   version: '2.7.1'
-  title: AMAPOLA distribution
+  title: AMAPOLA events
   summary: |
-    Fetches today's AMAPOLA distribution from the `amapola-distribution`
-    Serverless Function, then emails the configured recipient through the
-    private `amapola-sendmail` Serverless Function, in both cases: a reminder
-    when there IS a distribution and a "no distribution" notice when there is
-    not.
+    Fetches the day's events from the `amapola-events` Serverless Function,
+    which returns every event of the day with a `type` (distribution, apéro,
+    visite, atelier or other). The workflow only cares about events of type
+    "distribution": it then emails the configured recipient through the private
+    `amapola-sendmail` Serverless Function, in both cases: a reminder when
+    there IS a distribution and a "no distribution" notice when there is not.
 
     TEST OVERRIDE: the date is pinned to 2026-12-09 via the query below so the
     run is deterministic while testing. Remove the `date` query to go back to
     "today".
 
-    A 404 means there is no supported distribution that day; it is caught so
-    the run succeeds and the no-distribution notice is sent.
-
     Note: the Data Orchestrator runtime does not resolve flow-directive
     keywords like `then: end`; every `then` must name a real task, hence the
     terminal `done` task.
 do:
-  - getDistribution:
-      try:
-        - fetchDistribution:
-            call: serverless_function
-            with:
-              id: "__FUNCTION_ID__"
-              region: "__FUNCTION_REGION__"
-              method: GET
-              query:
-                date: "2026-12-09"
-      catch:
-        errors:
+  - getEvents:
+      - fetchEvents:
+          call: serverless_function
           with:
-            status: 404
-        as: error
-        do:
-          - noDistribution:
-              set:
-                events: []
+            id: "__FUNCTION_ID__"
+            region: "__FUNCTION_REGION__"
+            method: GET
+            query:
+              date: "2026-12-09"
 
   - routeDistribution:
       switch:
         - hasDistribution:
-            when: .events | length > 0
+            when: '.events | map(select(.type == "distribution")) | length > 0'
             then: sendDistributionEmail
         - default:
             then: sendNoDistributionEmail
@@ -64,14 +52,14 @@ do:
           # string is passed through literally (observed in the test email), so
           # the entire subject is composed in jq instead.
           subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
-          body: '${ .events[0] as $e |
+          body: '${ (.events | map(select(.type == "distribution")))[0] as $e |
             (($e.start | split("T")[0]) as $day |
             (($e.start | split("T")[1] | split("+")[0] | .[0:5]) as $time |
             ["Rendez-vous le \($day) à \($time) (\(.timezone)).", "",
              "Contenu du panier :", ($e.description | map("- " + .) | join("\n"))]
             | join("\n"))) }'
       # A call's output replaces the workflow data, so merge it back next to
-      # the distribution content instead of losing the GET result.
+      # the events content instead of losing the GET result.
       output:
         as: '$input + { email: . }'
       then: done

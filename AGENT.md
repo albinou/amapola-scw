@@ -1,8 +1,8 @@
 # Agent instructions
 
 OpenTofu-managed Scaleway project: two Go serverless functions
-(`amapola-distribution` and the private `amapola-sendmail`) and a Data
-Orchestrator workflow that calls the distribution one.
+(`amapola-events` and the private `amapola-sendmail`) and a Data
+Orchestrator workflow that calls the events one.
 
 ## Conventions
 
@@ -19,7 +19,7 @@ Orchestrator workflow that calls the distribution one.
   README, the workflow DSL or commit messages. Do not rename `amapola_email`
   without updating `infra/main.tf` (SMTP_USER env, `__SENDMAIL_FROM__`,
   `calendar_url` variable) and this file.
-- `amapola-distribution` has **no compiled-in default calendar**. The feed URL
+- `amapola-events` has **no compiled-in default calendar**. The feed URL
   (`CALENDAR_URL`) is provided via the `calendar_url` variable in
   `infra/terraform.tfvars` (gitignored) and injected as an env var; local runs
   must export `CALENDAR_URL` or the function answers 502. Never put a Google
@@ -28,43 +28,58 @@ Orchestrator workflow that calls the distribution one.
 - Commit only what the user asks. Deployments (`make apply`) are run by the
   user: this environment has no Scaleway credentials.
 
-## API contract (`functions/amapola-distribution`)
+## API contract (`functions/amapola-events`)
 
 - `GET /?date=YYYY-MM-DD` and `GET /YYYY-MM-DD`. With no `date`, "today" in
   `Europe/Paris` (DST-correct, resolved in Go — not in the DSL). Literal
   `today` is a 400.
-- Only events with summary exactly `🍀 Distribution AMAPOLA` are returned;
-  plain and `⚠️` variants are ignored. No event → 404; feed failure → 502.
-- Only UTC `DTSTART`/`DTEND` and HTML `<ul><li>` descriptions are parsed;
-  all-day/`TZID` events are skipped. Feed cached 5 min, stale-on-error fallback.
-- Response keeps `all_day` (always false) for compatibility; `cancelled` and
-  `double` were removed.
+- Returns **every event** of the date, ordered by start time (all-day first at
+  midnight UTC); each event carries a `type` inferred from its SUMMARY.
+  A valid date **always returns 200**, even with `{"events": []}` — there is
+  no 404 anymore (the workflow relies on this). Feed failure → 502.
+- Event types are `distribution`, `apéro`, `visite`, `atelier`, `other`,
+  inferred by keyword match on the lowercased SUMMARY, in this order:
+  contains `pas de distribution` → `other` (cancellations must NOT look like a
+  distribution); contains `distribution` → `distribution`; contains `apéro`
+  → `apéro`; contains `visite` → `visite`; contains `atelier` → `atelier`;
+  whole word `pot` (`\bpot\b`, case-insensitive) → `apéro` ("Potager"/"pote"
+  must NOT match); else `other`. See `eventType` in `handler.go`.
+- Timed events use UTC `DTSTART`/`DTEND`; all-day (`VALUE=DATE`) events are
+  parsed as midnight UTC with `all_day: true` and date-only `start`/`end`.
+  `TZID` events are skipped (unparseable DTSTART) without failing the feed.
+  HTML `<ul><li>` descriptions are parsed; plain text is not. Feed cached
+  5 min, stale-on-error fallback.
+- Response keeps `all_day`; `cancelled` and `double` were removed.
 
 ## Data Orchestrator workflow
 
-- DSL: `infra/workflows/amapola-distribution.yaml`. The placeholders
-  `__FUNCTION_ID__` / `__FUNCTION_REGION__` (distribution),
+- DSL: `infra/workflows/amapola-events.yaml`. The placeholders
+  `__FUNCTION_ID__` / `__FUNCTION_REGION__` (events),
   `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail),
   `__SENDMAIL_FROM__` (`var.amapola_email`) and `__EMAIL_TO__`
   (`var.email_recipient`) are replaced at plan time. DOR wants the bare
   function UUID; `scaleway_function.id` is `{region}/{uuid}`.
-- Current state (v2.7.1): fetch the distribution (404 caught →
-  `{events: []}`), then a `switch` on `{.events | length} > 0` picks which
-  email to send through the private `amapola-sendmail` (auth is automatic,
-  same project): the "distribution" reminder composes subject and body at
-  runtime via whole-value `${ }` expressions in the call body (`.date`, and
-  the panier items from `events[0].description`), while the "no distribution"
-  notice is static — an email goes out **in both cases**. Each email task uses
-  task-level `output.as` (`$input + { email: . }`) so the distribution response
+- Current state (v2.7.1): fetch the day's events (function always returns 200,
+  even with `{events: []}` — **no 404 to catch**), filter to
+  `type == "distribution"` with jq `map(select(.type == "distribution"))`,
+  then a `switch` on the filtered count `> 0` picks which email to send
+  through the private `amapola-sendmail` (auth is automatic, same project):
+  the "distribution" reminder composes subject and body at runtime via
+  whole-value `${ }` expressions in the call body (`.date`, and the panier
+  items from `events[].description` of the first distribution event), while
+  the "no distribution" notice is static — an email goes out **in both
+  cases**. Each email task uses task-level `output.as`
+  (`$input + { email: . }`) so the events response
   (`date`/`timezone`/`events`) is preserved and recorded next to the mail
   result; both terminate on a `done` marker.
-- **Test override:** `fetchDistribution` currently sends `?date=2026-12-09`
+- **Test override:** `fetchEvents` currently sends `?date=2026-12-09`
   (deterministic testing). Remove the `query` block to restore "today".
 - DOR supports only `fr-par`; the workflow definition is created there even if
   functions would target another region.
 - Open issue: creating the workflow currently returns `500 Internal error`
-  from the API. The DSL was simplified to Scaleway's documented patterns (no
-  workflow-level `output`, non-empty `catch.do`). A second opinion should not
+  from the API. The DSL was simplified to Scaleway's documented patterns and
+  the former 404 `catch` removed (the function now always returns 200). A
+  second opinion should not
   re-introduce those constructs or re-diagnose from scratch.
 - Learned quirk: the DOR runtime does **not** resolve flow-directive keywords
   (`then: end` → `flow directive target 'end' not found`, 500). A `then` value

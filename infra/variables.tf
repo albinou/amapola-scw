@@ -33,7 +33,7 @@ variable "timezone" {
 }
 
 variable "privacy" {
-  description = "Privacy of the amapola-distribution function (public or private). amapola-sendmail is always private."
+  description = "Privacy of the amapola-events function (public or private). amapola-sendmail is always private."
   type        = string
   default     = "public"
 
