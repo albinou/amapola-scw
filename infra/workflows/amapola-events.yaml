@@ -18,14 +18,13 @@ document:
     terminal `done` task.
 do:
   - getEvents:
-      - fetchEvents:
-          call: serverless_function
-          with:
-            id: "__FUNCTION_ID__"
-            region: "__FUNCTION_REGION__"
-            method: GET
-            query:
-              date: "this-week"
+      call: serverless_function
+      with:
+        id: "__FUNCTION_ID__"
+        region: "__FUNCTION_REGION__"
+        method: GET
+        query:
+          date: "this-week"
 
   - routeDistribution:
       switch:
