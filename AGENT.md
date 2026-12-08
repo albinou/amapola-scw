@@ -119,5 +119,13 @@ Orchestrator workflow that calls the events one.
 ## Validation
 
 - `make test`, `make vet`, `gofmt -l functions/`, `go test -race`.
+- `make dsl-validate` (run by `make validate` / `plan` / `apply`): validates
+  every `infra/workflows/*.yaml` against the vendored Open Workflow Spec 1.0.3
+  schema (`infra/workflows/schema/workflow-1.0.3.json`) via
+  `infra/scripts/dsl-validate.py`. Needs `python3` + `pyyaml` + `jsonschema`.
+  This is the guard that catches structural DSL errors before `apply` — the
+  `getEvents` task was a nested list (array) instead of a task object, the
+  cause of the API's `cannot unmarshal array into Go value of type
+  map[string]interface {}`.
 - `rumdl check .` (the `rumdl` from `PATH`, never a project-local copy).
 - `tofu -chdir=infra fmt && validate`, `tofu -chdir=infra plan -refresh=false`.

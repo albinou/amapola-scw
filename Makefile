@@ -5,20 +5,21 @@ FUNCTION      ?= amapola-events
 FUNCTION_DIR  := $(FUNCTIONS_DIR)/$(FUNCTION)
 INFRA_DIR     := infra
 
-.PHONY: help test vet fmt validate plan apply destroy output dev clean
+.PHONY: help test vet fmt validate dsl-validate plan apply destroy output dev clean
 
 help:
 	@echo "Targets:"
-	@echo "  test      Run Go tests for every function"
-	@echo "  vet       Run go vet for every function"
-	@echo "  fmt       Format Go and OpenTofu files"
-	@echo "  validate  tofu init -backend=false + validate"
-	@echo "  plan      test + tofu plan"
-	@echo "  apply     test + tofu apply"
-	@echo "  destroy   tofu destroy"
-	@echo "  output    Show tofu outputs"
-	@echo "  dev       Run FUNCTION locally on :8080 (default: amapola-events)"
-	@echo "  clean     Remove generated zips"
+	@echo "  test          Run Go tests for every function"
+	@echo "  vet           Run go vet for every function"
+	@echo "  fmt           Format Go and OpenTofu files"
+	@echo "  dsl-validate  Validate the Data Orchestrator workflow DSL against the Open Workflow Specification"
+	@echo "  validate      dsl-validate + tofu init -backend=false + validate"
+	@echo "  plan          test + dsl-validate + tofu plan"
+	@echo "  apply         test + dsl-validate + tofu apply"
+	@echo "  destroy       tofu destroy"
+	@echo "  output        Show tofu outputs"
+	@echo "  dev           Run FUNCTION locally on :8080 (default: amapola-events)"
+	@echo "  clean         Remove generated zips"
 
 test:
 	@for dir in $(FUNCTIONS_DIR)/*/; do \
@@ -38,14 +39,19 @@ fmt:
 	done
 	tofu -chdir=$(INFRA_DIR) fmt
 
-validate:
+# Validate the Data Orchestrator workflow DSL against the vendored Open
+# Workflow Specification schema. Needs python3 + PyYAML + jsonschema.
+dsl-validate:
+	python3 $(INFRA_DIR)/scripts/dsl-validate.py
+
+validate: dsl-validate
 	tofu -chdir=$(INFRA_DIR) init -backend=false
 	tofu -chdir=$(INFRA_DIR) validate
 
-plan: test
+plan: test dsl-validate
 	tofu -chdir=$(INFRA_DIR) plan
 
-apply: test
+apply: test dsl-validate
 	tofu -chdir=$(INFRA_DIR) apply
 
 destroy:

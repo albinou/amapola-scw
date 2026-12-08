@@ -41,8 +41,11 @@ infra/
 ├── main.tf                 # namespace, zip archives, functions, workflow, IAM
 ├── variables.tf
 ├── outputs.tf
+├── scripts/
+│   └── dsl-validate.py     # validates the Data Orchestrator DSL
 └── workflows/
-    └── amapola-events.yaml # Data Orchestrator DSL
+    ├── amapola-events.yaml # Data Orchestrator DSL
+    └── schema/             # vendored Open Workflow Specification 1.0.3
 ```
 
 Each function is its own Go module under `functions/`. The zip uploaded to
@@ -258,6 +261,7 @@ need its own IAM credential with `FunctionsPrivateAccess`, sent as the
 
 - Go 1.27.4 (local development)
 - OpenTofu 1.9+
+- Python 3 with PyYAML and jsonschema (for `make dsl-validate`)
 - A configured Scaleway CLI profile named `amapola`, with permission to manage
   Functions in the existing `amapola` project
 
@@ -327,9 +331,13 @@ make plan
 make apply
 ```
 
-`make plan` and `make apply` run the Go tests first. The `archive_file` data
-source builds `infra/.build/amapola-events.zip` during plan, and the
-function is deployed when `zip_hash` changes.
+`make plan`, `make apply` and `make validate` run the Go tests first and then
+`make dsl-validate`, which checks every `infra/workflows/*.yaml` against the
+vendored Open Workflow Specification schema
+(`infra/workflows/schema/workflow-1.0.3.json`, see `infra/workflows/schema/README.md`)
+so structural DSL errors fail before `tofu` runs instead of at `apply` time.
+The `archive_file` data source builds `infra/.build/amapola-events.zip` during
+plan, and the function is deployed when `zip_hash` changes.
 
 `project_id`, `amapola_email`, `email_recipient` and `calendar_url` have **no
 defaults** (and `smtp_password` none either when set): they must be provided in
@@ -396,6 +404,17 @@ token setup is needed (see [Private invocation](#private-invocation)).
 that calls both functions and returns the events content. It is managed by the
 `scaleway_dataorchestrator_workflow.events` resource, so it is created by
 `make apply`:
+
+> **Validate the DSL locally.** `make dsl-validate` (part of `make validate`,
+> `plan` and `apply`) checks the YAML against the Open Workflow Specification
+> 1.0.3 schema vendored at `infra/workflows/schema/`. It catches structural
+> failures like a task whose value is a list instead of a task object — the bug
+> that produced `cannot unmarshal array into Go value of type
+> map[string]interface {}` from the API — plus unknown `call` types and
+> `serverless_function` calls missing `id`/`region`. See
+> `infra/workflows/schema/README.md` for why the schema is vendored and how to
+> upgrade it. Function IDs and regions (the `__…__` placeholders) stay valid
+> strings here; the API still checks them at `apply` time.
 
 ```yaml
 do:
