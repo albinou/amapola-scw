@@ -30,13 +30,20 @@ Orchestrator workflow that calls the events one.
 
 ## API contract (`functions/amapola-events`)
 
-- `GET /?date=YYYY-MM-DD` and `GET /YYYY-MM-DD`. With no `date`, "today" in
-  `Europe/Paris` (DST-correct, resolved in Go — not in the DSL). Literal
-  `today` is a 400.
-- Returns **every event** of the date, ordered by start time (all-day first at
-  midnight UTC); each event carries a `type` inferred from its SUMMARY.
-  A valid date **always returns 200**, even with `{"events": []}` — there is
+- One `date` param (or the path) accepts a single date `YYYY-MM-DD`, an
+  inclusive range `YYYY-MM-DD/YYYY-MM-DD` (`from ≤ to`, reversed → 400), or a
+  keyword. Keywords, resolved in Go in `Europe/Paris` (DST-correct, never in
+  the DSL): `today`, `tomorrow`, `this-week` (Monday→Sunday, weeks start
+  Monday), `next-week`, `this-month`. With no `date` at all, "today" is used.
+  Unknown values → 400 (see `errInvalidPeriod`); `today` is **not** a 400.
+- Returns **every event** of the period, ordered by start time (all-day first
+  at midnight UTC); each event carries a `type` inferred from its SUMMARY.
+  A valid period **always returns 200**, even with `{"events": []}` — there is
   no 404 anymore (the workflow relies on this). Feed failure → 502.
+- Response shape: a single day → `{"date": ..., "timezone": ..., "events"};
+  a multi-day period → `{"from": ..., "to": ..., "timezone": ..., "events"}`
+  (`date`/`from`/`to` are `omitempty` in `calendarResponse`). Matching is by
+  event start date in the timezone falling within `[from, to]`.
 - Event types are `distribution`, `apéro`, `visite`, `atelier`, `other`,
   inferred by keyword match on the lowercased SUMMARY, in this order:
   contains `pas de distribution` → `other` (cancellations must NOT look like a
@@ -59,21 +66,21 @@ Orchestrator workflow that calls the events one.
   `__SENDMAIL_FROM__` (`var.amapola_email`) and `__EMAIL_TO__`
   (`var.email_recipient`) are replaced at plan time. DOR wants the bare
   function UUID; `scaleway_function.id` is `{region}/{uuid}`.
-- Current state (v2.7.1): fetch the day's events (function always returns 200,
-  even with `{events: []}` — **no 404 to catch**), filter to
-  `type == "distribution"` with jq `map(select(.type == "distribution"))`,
-  then a `switch` on the filtered count `> 0` picks which email to send
-  through the private `amapola-sendmail` (auth is automatic, same project):
-  the "distribution" reminder composes subject and body at runtime via
-  whole-value `${ }` expressions in the call body (`.date`, and the panier
-  items from `events[].description` of the first distribution event), while
-  the "no distribution" notice is static — an email goes out **in both
-  cases**. Each email task uses task-level `output.as`
-  (`$input + { email: . }`) so the events response
-  (`date`/`timezone`/`events`) is preserved and recorded next to the mail
-  result; both terminate on a `done` marker.
-- **Test override:** `fetchEvents` currently sends `?date=2026-12-09`
-  (deterministic testing). Remove the `query` block to restore "today".
+- Current state (v2.7.1): fetch this week's events (`?date=this-week`; the
+  function always returns 200, even with `{events: []}` — **no 404 to
+  catch**), filter to `type == "distribution"` with jq
+  `map(select(.type == "distribution"))`, then a `switch` on the filtered
+  count `> 0` picks which email to send through the private
+  `amapola-sendmail` (auth is automatic, same project): the "distribution"
+  reminder composes subject and body at runtime via whole-value `${ }`
+  expressions in the call body, built from the **first distribution of the
+  week** — since a range response has no top-level `date`, the subject renders
+  `((.events | map(select(.type == "distribution")))[0].start | split("T")[0])`
+  and the body that event's date/time plus its panier items; the "no
+  distribution" notice is static — an email goes out **in both cases**. Each
+  email task uses task-level `output.as` (`$input + { email: . }`) so the
+  events response (`from`/`to`/`timezone`/`events`) is preserved and recorded
+  next to the mail result; both terminate on a `done` marker.
 - DOR supports only `fr-par`; the workflow definition is created there even if
   functions would target another region.
 - Open issue: creating the workflow currently returns `500 Internal error`
@@ -85,10 +92,10 @@ Orchestrator workflow that calls the events one.
   (`then: end` → `flow directive target 'end' not found`, 500). A `then` value
   must name a real task; terminate flows with a small `set` task (e.g. `done`).
 - Learned quirk: DOR's strict expression mode evaluates a value only when the
-  **whole** string is a `${ ... }` expression. An embedded `${ .date }` inside
+  **whole** string is a `${ ... }` expression. An embedded expression inside
   a larger string is passed through literally (observed in a real email).
-  Compose interpolated strings whole in jq, e.g.
-  `'${ "🍀 Distribution AMAPOLA (" + .date + ")" }'`.
+  Compose interpolated strings whole in jq — see the workflow `subject`, which
+  is built entirely in one `${ }` expression (`infra/workflows/amapola-events.yaml`).
 
 ## API contract (`functions/amapola-sendmail`)
 

@@ -388,3 +388,177 @@ func TestHandleMethodNotAllowed(t *testing.T) {
 		t.Errorf("status = %d, want 405", rr.Code)
 	}
 }
+
+func TestHandleRangeQuery(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-12/2026-12-13")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if resp.Date != "" {
+		t.Errorf("date = %q, want empty for a range", resp.Date)
+	}
+	if resp.From != "2026-12-12" || resp.To != "2026-12-13" {
+		t.Errorf("from/to = %s/%s, want 2026-12-12/2026-12-13", resp.From, resp.To)
+	}
+
+	wantUIDs := []string{
+		"am-apero-1@google.com", // 2026-12-12 17:00
+		"other-1@google.com",    // 2026-12-12 20:00
+		"allday-2@google.com",   // 2026-12-13 00:00 (all-day first)
+		"multi-visite-1@google.com",
+		"multi-atelier-1@google.com",
+		"multi-distribution-1@google.com",
+	}
+	var gotUIDs []string
+	for _, ev := range resp.Events {
+		gotUIDs = append(gotUIDs, ev.UID)
+	}
+	if !reflect.DeepEqual(gotUIDs, wantUIDs) {
+		t.Errorf("order = %#v, want %#v", gotUIDs, wantUIDs)
+	}
+	// Only the response shape differs with a range — types still present.
+	if got := resp.Events[0].Type; got != TypeApero {
+		t.Errorf("first event type = %q, want %q", got, TypeApero)
+	}
+}
+
+func TestHandleRangePath(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/2026-12-02/2026-12-09")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if resp.From != "2026-12-02" || resp.To != "2026-12-09" {
+		t.Errorf("from/to = %s/%s", resp.From, resp.To)
+	}
+	if len(resp.Events) != 3 {
+		t.Fatalf("got %d events, want 3 (regular, late, path)", len(resp.Events))
+	}
+}
+
+func TestHandleReversedRange(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-13/2026-12-02")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400, body = %s", rr.Code, rr.Body.String())
+	}
+	if cal.hitCount() != 0 {
+		t.Errorf("calendar was fetched for a reversed range")
+	}
+}
+
+func TestHandleEmptyRange(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/?date=2026-12-15/2026-12-20")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if resp.From != "2026-12-15" || resp.To != "2026-12-20" {
+		t.Errorf("from/to = %s/%s", resp.From, resp.To)
+	}
+	if len(resp.Events) != 0 {
+		t.Errorf("got %d events, want 0", len(resp.Events))
+	}
+}
+
+func TestHandleKeywords(t *testing.T) {
+	// newTestServer freezes Now at 2026-12-02 12:00 UTC (a Wednesday).
+	tests := []struct {
+		kw       string
+		from     string // "" means single day, then date is asserted via from
+		wantUIDs []string
+	}{
+		// today / tomorrow are single days.
+		{"today", "2026-12-02", []string{"regular-1@google.com"}},
+		{"tomorrow", "2026-12-03", []string{"late-1@google.com"}},
+		// Monday 2026-11-30 .. Sunday 2026-12-06.
+		{"this-week", "2026-11-30/2026-12-06", []string{"regular-1@google.com", "late-1@google.com"}},
+		// Monday 2026-12-07 .. Sunday 2026-12-13.
+		{"next-week", "2026-12-07/2026-12-13", []string{
+			"path-1@google.com",
+			"plain-1@google.com",
+			"apero-pot-1@google.com",
+			"am-apero-1@google.com",
+			"other-1@google.com",
+			"allday-2@google.com",
+			"multi-visite-1@google.com",
+			"multi-atelier-1@google.com",
+			"multi-distribution-1@google.com",
+		}},
+		// December 2026: 1st .. 31st.
+		{"this-month", "2026-12-01/2026-12-31", []string{
+			"regular-1@google.com",
+			"late-1@google.com",
+			"path-1@google.com",
+			"plain-1@google.com",
+			"apero-pot-1@google.com",
+			"am-apero-1@google.com",
+			"other-1@google.com",
+			"allday-2@google.com",
+			"multi-visite-1@google.com",
+			"multi-atelier-1@google.com",
+			"multi-distribution-1@google.com",
+			"other-pote-1@google.com",
+			"cancel-1@google.com", // ⚠️ cancellation on 2026-12-30, typed other
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kw, func(t *testing.T) {
+			cal := &testCalendar{body: readFixture(t)}
+			s := newTestServer(t, cal)
+
+			rr := doRequest(t, s, http.MethodGet, "/?date="+tt.kw)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+			}
+			resp := decodeResponse(t, rr)
+
+			if !strings.Contains(tt.from, "/") {
+				// single-day keyword → `date` field
+				if resp.Date != tt.from || resp.From != "" {
+					t.Errorf("date = %q, from = %q, want %q", resp.Date, resp.From, tt.from)
+				}
+			} else {
+				wantFrom, wantTo, _ := strings.Cut(tt.from, "/")
+				if resp.From != wantFrom || resp.To != wantTo || resp.Date != "" {
+					t.Errorf("from/to/date = %q/%q/%q, want %q/%q", resp.From, resp.To, resp.Date, wantFrom, wantTo)
+				}
+			}
+
+			var gotUIDs []string
+			for _, ev := range resp.Events {
+				gotUIDs = append(gotUIDs, ev.UID)
+			}
+			if !reflect.DeepEqual(gotUIDs, tt.wantUIDs) {
+				t.Errorf("events = %#v, want %#v", gotUIDs, tt.wantUIDs)
+			}
+		})
+	}
+}
+
+func TestHandlePathKeyword(t *testing.T) {
+	cal := &testCalendar{body: readFixture(t)}
+	s := newTestServer(t, cal)
+
+	rr := doRequest(t, s, http.MethodGet, "/this-week")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	resp := decodeResponse(t, rr)
+	if resp.From != "2026-11-30" || resp.To != "2026-12-06" {
+		t.Errorf("from/to = %s/%s", resp.From, resp.To)
+	}
+}

@@ -51,12 +51,30 @@ excluded.
 
 ## API
 
-### `GET /?date=YYYY-MM-DD`
+### `GET /?date=<date | range | keyword>`
 
-The date is interpreted in `Europe/Paris`. If `date` is omitted, the current
-date in Paris is used. `GET /YYYY-MM-DD` is also accepted.
+The period is interpreted in `Europe/Paris` and always returns every event of
+the period, ordered by start time (all-day days first, then earliest first).
+The `date` parameter — or the path form — accepts three kinds of values:
 
-#### 200 — events of the day (all types)
+| Form | Example | Returned period |
+| ---- | ------- | --------------- |
+| Single date | `?date=2026-12-02`, `GET /2026-12-02` | that day |
+| Inclusive range | `?date=2026-12-02/2026-12-13`, `GET /2026-12-02/2026-12-13` | both days included, `from ≤ to` (reversed → 400) |
+| Keyword | `?date=this-week`, `GET /next-week` | see below |
+
+If `date` is omitted (or the path is `/`), **today** in Paris is used.
+Keywords are resolved in Go in `Europe/Paris` (DST-correct), never in the DSL:
+
+| Keyword | Period |
+| ------- | ------ |
+| `today` | today |
+| `tomorrow` | tomorrow |
+| `this-week` | the current Monday→Sunday (weeks start Monday) |
+| `next-week` | the following Monday→Sunday |
+| `this-month` | the 1st → last day of the current month |
+
+#### 200 — events of a single day (all types)
 
 ```json
 {
@@ -76,9 +94,7 @@ date in Paris is used. `GET /YYYY-MM-DD` is also accepted.
 }
 ```
 
-Every event of the date is returned, ordered by start time (`all_day` summer
-days first, then earliest first). Each event carries a `type` inferred from
-its summary by keyword matching:
+Each event carries a `type` inferred from its summary by keyword matching:
 
 | Type           | Summary matches                                    |
 | -------------- | -------------------------------------------------- |
@@ -92,9 +108,17 @@ its summary by keyword matching:
 (`VALUE=DATE`) events are included with `all_day: true` and date-only
 `start`/`end`.
 
-#### 200 — no events that day
+#### 200 — events of a range or keyword
 
-Any valid date returns 200; an empty list simply means nothing is scheduled:
+A multi-day period replaces `date` with the inclusive `from`/`to` bounds:
+
+```json
+{"from":"2026-12-07","to":"2026-12-13","timezone":"Europe/Paris","events":[…]}
+```
+
+#### 200 — no events in that period
+
+Any valid period returns 200; an empty list simply means nothing is scheduled:
 
 ```json
 {"date":"2026-12-04","timezone":"Europe/Paris","events":[]}
@@ -104,6 +128,18 @@ Any valid date returns 200; an empty list simply means nothing is scheduled:
 
 ```json
 {"error":"invalid date","detail":"expected YYYY-MM-DD"}
+```
+
+#### 400 — invalid period
+
+An unrecognized value (neither a `YYYY-MM-DD` date, a `YYYY-MM-DD/YYYY-MM-DD`
+range, nor a keyword):
+
+```json
+{
+  "error": "invalid period",
+  "detail": "expected a date, a date range, or a keyword"
+}
 ```
 
 #### 502 — calendar unavailable
@@ -254,6 +290,8 @@ Then:
 
 ```bash
 curl 'http://localhost:8080/?date=2026-12-02'
+curl 'http://localhost:8080/?date=2026-12-02/2026-12-13'   # range → {"from","to"}
+curl 'http://localhost:8080/?date=this-week'               # keyword: Monday→Sunday
 curl 'http://localhost:8080/?date=2026-12-30'   # 200: cancelled day, typed "other"
 curl 'http://localhost:8080/?date=2026-12-04'   # 200: {"events": []}
 ```
@@ -348,9 +386,8 @@ do:
             id: "__FUNCTION_ID__"
             region: "__FUNCTION_REGION__"
             method: GET
-            # TEST OVERRIDE: remove to go back to "today"
             query:
-              date: "2026-12-09"
+              date: "this-week"
 
   - routeDistribution:
       switch:
@@ -371,7 +408,8 @@ do:
           to: "__EMAIL_TO__"
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
-          subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
+          subject: '${ "🍀 Distribution AMAPOLA (" + ((.events | map(select(
+            .type == "distribution")))[0].start | split("T")[0]) + ")" }'
           body: '${ (.events | map(select(.type == "distribution")))[0] ... }'
       output:
         as: '$input + { email: . }'
@@ -387,7 +425,7 @@ do:
           from: "__SENDMAIL_FROM__"
           to: "__EMAIL_TO__"
           subject: "AMAPOLA – Pas de distribution"
-          body: "Aucune distribution n'est prévue aujourd'hui."
+          body: "Aucune distribution n'est prévue cette semaine."
       output:
         as: '$input + { email: . }'
       then: done
@@ -403,30 +441,30 @@ do:
 > the output. Both branches send a real email — the difference is only the
 > subject/body.
 
-- **Date: pinned to `2026-12-09` for testing.** The `fetchEvents` task
-  passes `?date=2026-12-09` so runs are deterministic. Remove the `query`
-  block to restore the normal behaviour: no date is sent, and the function
-  resolves "today" in `Europe/Paris` itself, which is DST-correct (computing
-  the date in the DSL would use UTC and be wrong between midnight and
-  01:00/02:00 Paris time).
+- **Requests this week.** The `fetchEvents` task passes
+  `?date=this-week`, so each run covers the current Monday→Sunday. The
+  keyword is resolved by the function in `Europe/Paris` (DST-correct, in Go —
+  computing the date in the DSL would use UTC and be wrong between midnight
+  and 01:00/02:00 Paris time).
 - **The workflow only cares about `type == "distribution"`.** The function
-  returns every event of the day, each with a `type`. The `switch` filters
+  returns every event of the period, each with a `type`. The `switch` filters
   them with jq `map(select(.type == "distribution"))`, so apéros, visites,
   ateliers, "other" events and cancelled
   distributions (typed `other`) are ignored and never trigger a reminder
   email.
 - **No 404 to catch anymore.** The function returns 200 with `{"events": []}`
-  on a day with no events, so the previous catch clause is gone.
+  on a period with no events, so the previous catch clause is gone.
 - **An email is sent in both cases.** The `switch` on the filtered count
   (`> 0`) chooses which email to send:
-  - **Distribution day** → `sendDistributionEmail`. The subject and body are
+  - **Distribution week** → `sendDistributionEmail`. The subject and body are
     composed at runtime from the event data via whole-value `${ }`
-    expressions — subject `🍀 Distribution AMAPOLA (2026-12-09)`, and the
-    body renders the date, start time and the **panier items** from the first
-    distribution event's `description`:
+    expressions. The response of a range has no top-level `date`, so the
+    subject renders the **first distribution** of the week's own start date —
+    `🍀 Distribution AMAPOLA (2026-12-07)` — and the body renders that same
+    event's date, start time and **panier items** from its `description`:
 
     ```text
-    Rendez-vous le 2026-12-09 à 18:45 (Europe/Paris).
+    Rendez-vous le 2026-12-07 à 18:45 (Europe/Paris).
 
     Contenu du panier :
     • 🥬 paniers légumes
@@ -434,20 +472,23 @@ do:
     • 🍞 pain
     ```
 
-  - **No-distribution day** → `sendNoDistributionEmail`: subject "AMAPOLA –
-    Pas de distribution", body "Aucune distribution n'est prévue aujourd'hui."
+  - **No-distribution week** → `sendNoDistributionEmail`: subject "AMAPOLA –
+    Pas de distribution", body "Aucune distribution n'est prévue cette
+    semaine."
 - **Events content recorded.** Both email tasks use `output.as` to keep
-  the GET response (`date`, `timezone`, `events`) in the final output next to
-  `email: {"status":"ok"}` and `status: "done"`; on a no-distribution day the
-  output is `{events: [...], email: ..., status: "done"}`.
+  the GET response (`from`/`to`, `timezone`, `events`) in the final output
+  next to `email: {"status":"ok"}` and `status: "done"`; on a
+  no-distribution week the output is `{events: [...], email: ...,
+  status: "done"}`.
 - **`then` must name a task.** Never use a flow-directive keyword like `end`;
   the DOR runtime reports `flow directive target not found`. Add a terminal
   task instead.
 - **Expressions are whole-value.** DOR's strict expression mode evaluates a
   value only when the *entire* string is a `${ ... }` expression. An
-  embedded `${ .date }` inside a larger string is passed through literally
+  embedded expression inside a larger string is passed through literally
   (observed in a test email), so interpolated strings must be composed whole
-  in jq, e.g. `'${ "🍀 Distribution AMAPOLA (" + .date + ")" }'`.
+  in jq (see the `subject` expression in `infra/workflows/amapola-events.yaml`,
+  which is built entirely in one `${ }`).
 - **502 is not caught.** A calendar fetch failure still fails the workflow, and
   so does an email delivery failure.
 

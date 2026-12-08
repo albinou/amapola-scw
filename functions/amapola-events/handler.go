@@ -104,9 +104,13 @@ func (s *Server) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	loc := s.location()
-	date, err := s.dateFromRequest(r, loc)
+	per, err := s.periodFromRequest(r, loc)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid date", err.Error())
+		msg := "invalid date"
+		if errors.Is(err, errInvalidPeriod) {
+			msg = "invalid period"
+		}
+		writeError(w, http.StatusBadRequest, msg, err.Error())
 		return
 	}
 
@@ -119,7 +123,8 @@ func (s *Server) Handle(w http.ResponseWriter, r *http.Request) {
 
 	matches := make([]Event, 0, 2)
 	for _, ev := range events {
-		if eventDate(ev, loc) == date {
+		d := eventDate(ev, loc)
+		if d >= per.From && d <= per.To {
 			matches = append(matches, ev)
 		}
 	}
@@ -128,17 +133,22 @@ func (s *Server) Handle(w http.ResponseWriter, r *http.Request) {
 	})
 
 	resp := calendarResponse{
-		Date:     date,
 		Timezone: loc.String(),
 		Events:   make([]eventResponse, 0, len(matches)),
+	}
+	if per.single() {
+		resp.Date = per.From
+	} else {
+		resp.From = per.From
+		resp.To = per.To
 	}
 	for _, ev := range matches {
 		resp.Events = append(resp.Events, toEventResponse(ev, loc))
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	// A valid date always returns 200; an empty list simply means no event
-	// that day.
+	// A valid period always returns 200; an empty list simply means no event
+	// in that period.
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -149,15 +159,85 @@ func (s *Server) location() *time.Location {
 	return time.UTC
 }
 
-func (s *Server) dateFromRequest(r *http.Request, loc *time.Location) (string, error) {
-	if v := r.URL.Query().Get("date"); v != "" {
-		return validateDate(v)
+// period is an inclusive date interval, expressed as YYYY-MM-DD strings
+// resolved in the server timezone. A single day has From == To.
+type period struct {
+	From string
+	To   string
+}
+
+// single reports whether the period covers exactly one day.
+func (p period) single() bool { return p.From == p.To }
+
+var errInvalidPeriod = errors.New("expected a date, a date range, or a keyword")
+
+// periodFromRequest resolves the date query parameter (or the path) into a
+// period. Accepted forms: a single date, an inclusive date range, or a
+// keyword. With no date at all, "today" (in the server timezone) is used.
+func (s *Server) periodFromRequest(r *http.Request, loc *time.Location) (period, error) {
+	input := r.URL.Query().Get("date")
+	if input == "" {
+		input = strings.Trim(r.URL.Path, "/")
 	}
-	path := strings.Trim(r.URL.Path, "/")
-	if path == "" {
-		return s.Now().In(loc).Format("2006-01-02"), nil
+	if input == "" {
+		today, _ := periodForKeyword(s.Now().In(loc), "today")
+		return today, nil
 	}
-	return validateDate(path)
+	return parsePeriod(input, s.Now().In(loc))
+}
+
+func parsePeriod(input string, now time.Time) (period, error) {
+	input = strings.TrimSpace(input)
+	if from, to, ok := strings.Cut(input, "/"); ok {
+		f, err := validateDate(from)
+		if err != nil {
+			return period{}, err
+		}
+		t, err := validateDate(to)
+		if err != nil {
+			return period{}, err
+		}
+		if f > t {
+			return period{}, errors.New("from must be before or equal to to")
+		}
+		return period{From: f, To: t}, nil
+	}
+	if d, err := validateDate(input); err == nil {
+		return period{From: d, To: d}, nil
+	}
+	if p, ok := periodForKeyword(now, strings.ToLower(input)); ok {
+		return p, nil
+	}
+	return period{}, errInvalidPeriod
+}
+
+func periodForKeyword(now time.Time, kw string) (period, bool) {
+	switch kw {
+	case "", "today":
+		d := now.Format("2006-01-02")
+		return period{From: d, To: d}, true
+	case "tomorrow":
+		d := now.AddDate(0, 0, 1).Format("2006-01-02")
+		return period{From: d, To: d}, true
+	case "this-week":
+		monday := startOfWeek(now)
+		return period{monday.Format("2006-01-02"), monday.AddDate(0, 0, 6).Format("2006-01-02")}, true
+	case "next-week":
+		monday := startOfWeek(now).AddDate(0, 0, 7)
+		return period{monday.Format("2006-01-02"), monday.AddDate(0, 0, 6).Format("2006-01-02")}, true
+	case "this-month":
+		first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		last := first.AddDate(0, 1, -1)
+		return period{first.Format("2006-01-02"), last.Format("2006-01-02")}, true
+	}
+	return period{}, false
+}
+
+// startOfWeek returns the Monday at 00:00 (in now's location) of the week
+// containing now. Weeks start on Monday.
+func startOfWeek(now time.Time) time.Time {
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return day.AddDate(0, 0, -((int(now.Weekday()) + 6) % 7))
 }
 
 func validateDate(v string) (string, error) {
@@ -267,8 +347,12 @@ func (s *Server) fetch(ctx context.Context) ([]Event, error) {
 	return ParseCalendar(io.LimitReader(resp.Body, maxFeedBytes))
 }
 
+// calendarResponse carries either a single-day `date` or an inclusive range
+// `from`/`to` (see period), always with the resolved timezone and the events.
 type calendarResponse struct {
-	Date     string          `json:"date"`
+	Date     string          `json:"date,omitempty"`
+	From     string          `json:"from,omitempty"`
+	To       string          `json:"to,omitempty"`
 	Timezone string          `json:"timezone"`
 	Events   []eventResponse `json:"events"`
 }

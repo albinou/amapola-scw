@@ -5,16 +5,13 @@ document:
   version: '2.7.1'
   title: AMAPOLA events
   summary: |
-    Fetches the day's events from the `amapola-events` Serverless Function,
-    which returns every event of the day with a `type` (distribution, apéro,
-    visite, atelier or other). The workflow only cares about events of type
-    "distribution": it then emails the configured recipient through the private
-    `amapola-sendmail` Serverless Function, in both cases: a reminder when
-    there IS a distribution and a "no distribution" notice when there is not.
-
-    TEST OVERRIDE: the date is pinned to 2026-12-09 via the query below so the
-    run is deterministic while testing. Remove the `date` query to go back to
-    "today".
+    Fetches this week's events from the `amapola-events` Serverless Function,
+    which returns every event of the period with a `type` (distribution,
+    apéro, visite, atelier or other). The workflow only cares about events of
+    type "distribution": it then emails the configured recipient through the
+    private `amapola-sendmail` Serverless Function, in both cases: a reminder
+    when there IS a distribution and a "no distribution" notice when there is
+    not. The reminder is rendered from the FIRST distribution of the week.
 
     Note: the Data Orchestrator runtime does not resolve flow-directive
     keywords like `then: end`; every `then` must name a real task, hence the
@@ -28,7 +25,7 @@ do:
             region: "__FUNCTION_REGION__"
             method: GET
             query:
-              date: "2026-12-09"
+              date: "this-week"
 
   - routeDistribution:
       switch:
@@ -50,8 +47,10 @@ do:
           # DOR strict mode evaluates a value only when the WHOLE string is a
           # `${ ... }` expression. An embedded `${ .date }` inside a larger
           # string is passed through literally (observed in the test email), so
-          # the entire subject is composed in jq instead.
-          subject: '${ "🍀 Distribution AMAPOLA (" + .date + ")" }'
+          # the entire subject is composed in jq instead. A range response has
+          # no top-level `date`, so the subject uses the FIRST distribution
+          # event's own start date.
+          subject: '${ "🍀 Distribution AMAPOLA (" + ((.events | map(select(.type == "distribution")))[0].start | split("T")[0]) + ")" }'
           body: '${ (.events | map(select(.type == "distribution")))[0] as $e |
             (($e.start | split("T")[0]) as $day |
             (($e.start | split("T")[1] | split("+")[0] | .[0:5]) as $time |
@@ -74,7 +73,7 @@ do:
           from: "__SENDMAIL_FROM__"
           to: "__EMAIL_TO__"
           subject: "AMAPOLA – Pas de distribution"
-          body: "Aucune distribution n'est prévue aujourd'hui."
+          body: "Aucune distribution n'est prévue cette semaine."
       output:
         as: '$input + { email: . }'
       then: done
