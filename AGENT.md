@@ -37,7 +37,9 @@ Orchestrator workflow that calls the events one.
   Monday), `next-week`, `this-month`. With no `date` at all, "today" is used.
   Unknown values → 400 (see `errInvalidPeriod`); `today` is **not** a 400.
 - Returns **every event** of the period, ordered by start time (all-day first
-  at midnight UTC); each event carries a `type` inferred from its SUMMARY.
+  at midnight UTC); each event carries a `type` inferred from its SUMMARY and
+  a `date_fr` — the local event date in French ("mercredi 9 décembre", "1er"
+  for the 1st), computed by `frenchDate` in `frenchdate.go` (Go, not DSL).
   A valid period **always returns 200**, even with `{"events": []}` — there is
   no 404 anymore (the workflow relies on this). Feed failure → 502.
 - Response shape: a single day → `{"date": ..., "timezone": ..., "events"};
@@ -75,8 +77,10 @@ Orchestrator workflow that calls the events one.
   reminder composes subject and body at runtime via whole-value `${ }`
   expressions in the call body, built from the **first distribution of the
   week** — since a range response has no top-level `date`, the subject renders
-  `((.events | map(select(.type == "distribution")))[0].start | split("T")[0])`
-  and the body that event's date/time plus its panier items; the "no
+  that event's `date_fr` (the French date, e.g. "mercredi 9 décembre", "1er"
+  for the 1st) computed in Go by the function
+  (`functions/amapola-events/frenchdate.go`), and the body that same
+  `date_fr`, the event's start time and its panier items; the "no
   distribution" notice is static — an email goes out **in both cases**. Each
   email task uses task-level `output.as` (`$input + { email: . }`) so the
   events response (`from`/`to`/`timezone`/`events`) is preserved and recorded

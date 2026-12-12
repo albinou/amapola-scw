@@ -91,6 +91,7 @@ Keywords are resolved in Go in `Europe/Paris` (DST-correct), never in the DSL:
       "start": "2026-12-02T18:45:00+01:00",
       "end": "2026-12-02T20:00:00+01:00",
       "all_day": false,
+      "date_fr": "mercredi 2 décembre",
       "description": ["🥬 paniers légumes", "🥔 pommes de terre", "🍞 pain"]
     }
   ]
@@ -110,6 +111,10 @@ Each event carries a `type` inferred from its summary by keyword matching:
 "Potager" and "pote" do **not** match the whole word "pot". All-day
 (`VALUE=DATE`) events are included with `all_day: true` and date-only
 `start`/`end`.
+
+Every event also carries `date_fr`: its local date rendered in French
+("mercredi 9 décembre", with `1er` for the 1st), computed by the
+function in Go — no date formatting in the data-orchestrator DSL.
 
 #### 200 — events of a range or keyword
 
@@ -447,8 +452,8 @@ do:
           to: "__EMAIL_TO__"
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
-          subject: '${ "🍀 Distribution AMAPOLA (" + ((.events | map(select(
-            .type == "distribution")))[0].start | split("T")[0]) + ")" }'
+          subject: '${ "🍀 Distribution AMAPOLA (" + (.events | map(select(
+            .type == "distribution"))[0]).date_fr + ")" }'
           body: '${ (.events | map(select(.type == "distribution")))[0] ... }'
       output:
         as: '$input + { email: . }'
@@ -499,11 +504,13 @@ do:
     composed at runtime from the event data via whole-value `${ }`
     expressions. The response of a range has no top-level `date`, so the
     subject renders the **first distribution** of the week's own start date —
-    `🍀 Distribution AMAPOLA (2026-12-07)` — and the body renders that same
-    event's date, start time and **panier items** from its `description`:
+    `🍀 Distribution AMAPOLA (mercredi 9 décembre)` — and the body renders the
+    same event's French date (`date_fr`, computed by the function in Go — no
+    date math in the DSL), its start time and **panier items** from its
+    `description`:
 
     ```text
-    Rendez-vous le 2026-12-07 à 18:45 (Europe/Paris).
+    Rendez-vous le mercredi 9 décembre à 18:45 (Europe/Paris).
 
     Contenu du panier :
     • 🥬 paniers légumes

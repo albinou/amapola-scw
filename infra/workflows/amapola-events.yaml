@@ -49,13 +49,14 @@ do:
           # the entire subject is composed in jq instead. A range response has
           # no top-level `date`, so the subject uses the FIRST distribution
           # event's own start date.
-          subject: '${ "🍀 Distribution AMAPOLA (" + ((.events | map(select(.type == "distribution")))[0].start | split("T")[0]) + ")" }'
-          body: '${ (.events | map(select(.type == "distribution")))[0] as $e |
-            (($e.start | split("T")[0]) as $day |
-            (($e.start | split("T")[1] | split("+")[0] | .[0:5]) as $time |
-            ["Rendez-vous le \($day) à \($time) (\(.timezone)).", "",
-             "Contenu du panier :", ($e.description | map("- " + .) | join("\n"))]
-            | join("\n"))) }'
+          #
+          # Each event carries a French `date_fr` ("mercredi 9 décembre", "1er"
+          # for the 1st) computed in Go (functions/amapola-events/frenchdate.go),
+          # so the DSL stays a plain field read — no date formatting in jq.
+          subject: '${ "🍀 Distribution AMAPOLA (" + (.events | map(select(.type == "distribution"))[0]).date_fr + ")" }'
+          body: '${ (.events | map(select(.type == "distribution"))[0]) as $e | ($e.start | split("T")[1] | split("+")[0]
+            | .[0:5]) as $time | ["Rendez-vous le \($e.date_fr) à \($time) (\(.timezone)).", "", "Contenu du panier :",
+            ($e.description | map("- " + .) | join("\n"))] | join("\n") }'
       # A call's output replaces the workflow data, so merge it back next to
       # the events content instead of losing the GET result.
       output:

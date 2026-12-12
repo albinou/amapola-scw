@@ -117,6 +117,9 @@ func TestHandleRegularDistribution(t *testing.T) {
 	if ev.AllDay {
 		t.Error("all_day should be false")
 	}
+	if ev.DateFR != "mercredi 2 décembre" {
+		t.Errorf("date_fr = %q, want %q", ev.DateFR, "mercredi 2 décembre")
+	}
 	want := []string{"🥬 paniers légumes", "🥔 pommes de terre", "🍞 pain"}
 	if !reflect.DeepEqual(ev.Description, want) {
 		t.Errorf("description = %#v, want %#v", ev.Description, want)
@@ -198,6 +201,9 @@ func TestHandleAllDay(t *testing.T) {
 	}
 	if ev.Start != "2026-06-28" {
 		t.Errorf("start = %s, want date-only 2026-06-28", ev.Start)
+	}
+	if ev.DateFR != "dimanche 28 juin" {
+		t.Errorf("date_fr = %q, want %q", ev.DateFR, "dimanche 28 juin")
 	}
 	if got := ev.Type; got != TypeOther {
 		t.Errorf("type = %q, want %q", got, TypeOther)
@@ -423,6 +429,10 @@ func TestHandleRangeQuery(t *testing.T) {
 	// Only the response shape differs with a range — types still present.
 	if got := resp.Events[0].Type; got != TypeApero {
 		t.Errorf("first event type = %q, want %q", got, TypeApero)
+	}
+	// date_fr is present on each event regardless of the response shape.
+	if got := resp.Events[len(resp.Events)-1].DateFR; got != "dimanche 13 décembre" {
+		t.Errorf("last event date_fr = %q, want %q", got, "dimanche 13 décembre")
 	}
 }
 

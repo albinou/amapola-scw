@@ -358,6 +358,9 @@ type calendarResponse struct {
 }
 
 // all_day flags all-day (VALUE=DATE) events; timed events are always false.
+// date_fr is the event's local date rendered in French ("mercredi 9
+// décembre", "1er" for the 1st) — the workflow emails render it directly, so
+// the DSL stays simple and readable.
 type eventResponse struct {
 	UID         string   `json:"uid"`
 	Summary     string   `json:"summary"`
@@ -365,6 +368,7 @@ type eventResponse struct {
 	Start       string   `json:"start,omitempty"`
 	End         string   `json:"end,omitempty"`
 	AllDay      bool     `json:"all_day"`
+	DateFR      string   `json:"date_fr"`
 	Description []string `json:"description"`
 }
 
@@ -377,10 +381,12 @@ func toEventResponse(ev Event, loc *time.Location) eventResponse {
 		Description: DescriptionItems(ev.Description),
 	}
 	if !ev.Start.IsZero() {
+		local := ev.Start.In(loc)
+		resp.DateFR = frenchDate(local)
 		if ev.AllDay {
-			resp.Start = ev.Start.In(loc).Format("2006-01-02")
+			resp.Start = local.Format("2006-01-02")
 		} else {
-			resp.Start = ev.Start.In(loc).Format(time.RFC3339)
+			resp.Start = local.Format(time.RFC3339)
 		}
 	}
 	if !ev.End.IsZero() {
