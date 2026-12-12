@@ -88,6 +88,8 @@ Keywords are resolved in Go in `Europe/Paris` (DST-correct), never in the DSL:
       "uid": "30cku4896aoa3gsdeoa1ak7g0s@google.com",
       "summary": "🍀 Distribution AMAPOLA",
       "type": "distribution",
+      "title": "🍀 Distribution",
+      "canceled": false,
       "start": "2026-12-02T18:45:00+01:00",
       "end": "2026-12-02T20:00:00+01:00",
       "all_day": false,
@@ -102,11 +104,17 @@ Each event carries a `type` inferred from its summary by keyword matching:
 
 | Type           | Summary matches                                    |
 | -------------- | -------------------------------------------------- |
-| `distribution` | contains "distribution" (`🍀 Distribution AMAPOLA`, plain `Distribution AMAPOLA`, `⚠️ Double distribution AMAPOLA`, …) |
+| `distribution` | contains "distribution" — real (`🍀 Distribution AMAPOLA`, plain `Distribution AMAPOLA`, `⚠️ Double distribution AMAPOLA`, …) **and** cancellations (`⚠️ Pas de distribution AMAPOLA`, …) |
 | `apéro`        | contains "apéro" (`Amapéro visio`, `Apéro AMAPOLA`) or the whole word "pot" (`🍻 Pot AMAPOLA`, `🥂 Pot festif AMAPOLA`) |
 | `visite`       | contains "visite" (`🍎🍐 Visite du verger…`)       |
 | `atelier`      | contains "atelier" (`🥗 Atelier…`)                 |
-| `other`        | anything else — including cancellations (`⚠️ Pas de distribution AMAPOLA`, `⚠️ PAS de distribution AMAPOLA`, `ATTENTION ⚠️ - Pas de distribution AMAPOLA`), so a cancelled day is never mistaken for a real distribution |
+| `other`        | anything else (Assemblée générale, Journée à la ferme, Potager, …) |
+
+A cancellation is a `distribution` too: downstream, both the real event and
+the "no distribution" notice are distribution-class, and the workflow
+branches on the `canceled` flag to pick the email. Every event carries
+`canceled`: `true` for a `⚠️ Pas de distribution` notice, `false`
+otherwise.
 
 "Potager" and "pote" do **not** match the whole word "pot". All-day
 (`VALUE=DATE`) events are included with `all_day: true` and date-only
@@ -115,6 +123,11 @@ Each event carries a `type` inferred from its summary by keyword matching:
 Every event also carries `date_fr`: its local date rendered in French
 ("mercredi 9 décembre", with `1er` for the 1st), computed by the
 function in Go — no date formatting in the data-orchestrator DSL.
+Distribution-class events additionally carry `title` — the short subject
+title ("🍀 Distribution" or "⚠️ Pas de distribution"). The subject is
+`title` + the connector that fits the branch: `du` for a real
+distribution (`🍀 Distribution du mercredi 9 décembre`), `ce` for a
+cancellation (`⚠️ Pas de distribution ce mercredi 30 décembre`).
 
 #### 200 — events of a range or keyword
 
@@ -437,9 +450,19 @@ do:
       switch:
         - hasDistribution:
             when: '.events | map(select(.type == "distribution")) | length > 0'
-            then: sendDistributionEmail
+            then: routeCancellation
         - default:
-            then: sendNoDistributionEmail
+            then: done   # no distribution at all → no email
+
+  - routeCancellation:
+      switch:
+        # The FIRST distribution drives the email, via the `canceled` flag.
+        - canceled:
+            when: '.events | map(select(.type ==
+              "distribution"))[0].canceled == true'
+            then: sendCancellationEmail
+        - default:
+            then: sendDistributionEmail
 
   - sendDistributionEmail:
       call: serverless_function
@@ -452,14 +475,14 @@ do:
           to: "__EMAIL_TO__"
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
-          subject: '${ "🍀 Distribution AMAPOLA (" + (.events | map(select(
-            .type == "distribution"))[0]).date_fr + ")" }'
+          subject: '${ (.events | map(select(.type == "distribution"))[0]) as
+            $e | $e.title + " du " + $e.date_fr }'
           body: '${ (.events | map(select(.type == "distribution")))[0] ... }'
       output:
         as: '$input + { email: . }'
       then: done
 
-  - sendNoDistributionEmail:
+  - sendCancellationEmail:
       call: serverless_function
       with:
         id: "__SENDMAIL_FUNCTION_ID__"
@@ -468,8 +491,10 @@ do:
         body:
           from: "__SENDMAIL_FROM__"
           to: "__EMAIL_TO__"
-          subject: "AMAPOLA – Pas de distribution"
-          body: "Aucune distribution n'est prévue cette semaine."
+          # body must NOT carry the "Rendez-vous…" line of a real distribution
+          subject: '${ (.events | map(select(.type == "distribution"))[0]) as
+            $e | $e.title + " ce " + $e.date_fr }'
+          body: "Aucune distribution prévue cette semaine."
       output:
         as: '$input + { email: . }'
       then: done
@@ -479,11 +504,11 @@ do:
         status: done
 ```
 
-> **Email in both cases.** A `serverless_function` call's output
+> **Two emails, or none.** A `serverless_function` call's output
 > *replaces* the workflow data, so each email task merges its result back with
 > `output.as` (`$input + { email: . }`) and the events content survives in
-> the output. Both branches send a real email — the difference is only the
-> subject/body.
+> the output. When the week has a distribution-class event, one of the two
+> email tasks runs (real vs cancelled); when it has none, no email is sent.
 
 - **Requests this week.** The `fetchEvents` task passes
   `?date=this-week`, so each run covers the current Monday→Sunday. The
@@ -493,18 +518,20 @@ do:
 - **The workflow only cares about `type == "distribution"`.** The function
   returns every event of the period, each with a `type`. The `switch` filters
   them with jq `map(select(.type == "distribution"))`, so apéros, visites,
-  ateliers, "other" events and cancelled
-  distributions (typed `other`) are ignored and never trigger a reminder
-  email.
+  ateliers and "other" events are ignored — but cancellations
+  (`⚠️ Pas de distribution`, also typed `distribution`) are NOT: the email is
+  picked on the first distribution's `canceled` flag.
 - **No 404 to catch anymore.** The function returns 200 with `{"events": []}`
   on a period with no events, so the previous catch clause is gone.
-- **An email is sent in both cases.** The `switch` on the filtered count
-  (`> 0`) chooses which email to send:
-  - **Distribution week** → `sendDistributionEmail`. The subject and body are
-    composed at runtime from the event data via whole-value `${ }`
+- **An email goes out exactly when a distribution exists** — real or
+  cancelled — and a second `switch` (`routeCancellation`) on the **first
+  distribution's `canceled`** flag chooses its flavor:
+  - **Real distribution week** → `sendDistributionEmail`. The subject and
+    body are composed at runtime from the event data via whole-value `${ }`
     expressions. The response of a range has no top-level `date`, so the
     subject renders the **first distribution** of the week's own start date —
-    `🍀 Distribution AMAPOLA (mercredi 9 décembre)` — and the body renders the
+    `🍀 Distribution du mercredi 9 décembre` (the AMAPOLA word is not part of
+    the title) — and the body renders the
     same event's French date (`date_fr`, computed by the function in Go — no
     date math in the DSL), its start time and **panier items** from its
     `description`:
@@ -518,14 +545,18 @@ do:
     • 🍞 pain
     ```
 
-  - **No-distribution week** → `sendNoDistributionEmail`: subject "AMAPOLA –
-    Pas de distribution", body "Aucune distribution n'est prévue cette
-    semaine."
+  - **Cancelled ("Pas de distribution") week** → `sendCancellationEmail`.
+    Subject `⚠️ Pas de distribution ce mercredi 30 décembre`; the body is a
+    short static line — **no "Rendez-vous…" line**, no panier section:
+    `Aucune distribution prévue cette semaine.`
+
+  - **No distribution at all** → no email: `routeDistribution`'s `default`
+    goes straight to `done`.
 - **Events content recorded.** Both email tasks use `output.as` to keep
   the GET response (`from`/`to`, `timezone`, `events`) in the final output
   next to `email: {"status":"ok"}` and `status: "done"`; on a
-  no-distribution week the output is `{events: [...], email: ...,
-  status: "done"}`.
+  no-distribution week no email task runs and the output is
+  `{events: [...], status: "done"}`.
 - **`then` must name a task.** Never use a flow-directive keyword like `end`;
   the DOR runtime reports `flow directive target not found`. Add a terminal
   task instead.

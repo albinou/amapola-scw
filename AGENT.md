@@ -48,11 +48,19 @@ Orchestrator workflow that calls the events one.
   event start date in the timezone falling within `[from, to]`.
 - Event types are `distribution`, `apéro`, `visite`, `atelier`, `other`,
   inferred by keyword match on the lowercased SUMMARY, in this order:
-  contains `pas de distribution` → `other` (cancellations must NOT look like a
-  distribution); contains `distribution` → `distribution`; contains `apéro`
+  contains `distribution` → `distribution` (this INCLUDES cancellations like
+  `⚠️ Pas de distribution AMAPOLA` — a cancellation is a distribution-class
+  event whose email differs only by the `canceled` flag); contains `apéro`
   → `apéro`; contains `visite` → `visite`; contains `atelier` → `atelier`;
   whole word `pot` (`\bpot\b`, case-insensitive) → `apéro` ("Potager"/"pote"
   must NOT match); else `other`. See `eventType` in `handler.go`.
+- Every event carries a `canceled` boolean: `true` for a cancellation notice
+  (`⚠️ Pas de distribution`), `false` otherwise — see `isCancellation` in
+  `handler.go`. Distribution-class events also carry `title`: `🍀
+  Distribution` for a real one, `⚠️ Pas de distribution` for a cancellation
+  (no "AMAPOLA" suffix) — see `eventTitle` in `handler.go`. The workflow
+  branches on `canceled` and renders `title` + `du` (real) or `ce`
+  (canceled) + `date_fr`.
 - Timed events use UTC `DTSTART`/`DTEND`; all-day (`VALUE=DATE`) events are
   parsed as midnight UTC with `all_day: true` and date-only `start`/`end`.
   `TZID` events are skipped (unparseable DTSTART) without failing the feed.
@@ -71,17 +79,22 @@ Orchestrator workflow that calls the events one.
 - Current state (v2.7.1): fetch this week's events (`?date=this-week`; the
   function always returns 200, even with `{events: []}` — **no 404 to
   catch**), filter to `type == "distribution"` with jq
-  `map(select(.type == "distribution"))`, then a `switch` on the filtered
-  count `> 0` picks which email to send through the private
-  `amapola-sendmail` (auth is automatic, same project): the "distribution"
-  reminder composes subject and body at runtime via whole-value `${ }`
-  expressions in the call body, built from the **first distribution of the
-  week** — since a range response has no top-level `date`, the subject renders
-  that event's `date_fr` (the French date, e.g. "mercredi 9 décembre", "1er"
-  for the 1st) computed in Go by the function
-  (`functions/amapola-events/frenchdate.go`), and the body that same
-  `date_fr`, the event's start time and its panier items; the "no
-  distribution" notice is static — an email goes out **in both cases**. Each
+  `map(select(.type == "distribution"))`. If there is none, the workflow goes
+  straight to `done` — **no email at all**. Otherwise a `routeCancellation`
+  switch branches on the **first distribution's `canceled`** value (computed
+  by `isCancellation` in `handler.go`) and emails the configured recipient
+  through the private `amapola-sendmail` (auth is automatic, same project):
+  - `canceled == false` → `sendDistributionEmail`, built from the **first
+    distribution of the week** via whole-value `${ }` expressions — since a
+    range response has no top-level `date`, the subject renders that event's
+    `title` + `" du "` + `date_fr` ("🍀 Distribution du mercredi 9
+    décembre"), and the body renders that same `date_fr` (the French date,
+    computed by `frenchDate` in `frenchdate.go`), the event's start time and
+    its panier items.
+  - `canceled == true` → `sendCancellationEmail`: subject
+    `title` + `" ce "` + `date_fr` ("⚠️ Pas de distribution ce mercredi
+    30 décembre"), body a static `Aucune distribution prévue cette
+    semaine.` — **no "Rendez-vous…" line**. Each
   email task uses task-level `output.as` (`$input + { email: . }`) so the
   events response (`from`/`to`/`timezone`/`events`) is preserved and recorded
   next to the mail result; both terminate on a `done` marker.

@@ -268,13 +268,11 @@ const (
 var wordBoundaryPot = regexp.MustCompile(`(?i)\bpot\b`)
 
 // eventType infers an event's type from its SUMMARY. Cancellation notices
-// ("pas de distribution"…) are deliberately NOT typed "distribution", so they
-// are not mistaken for a real distribution downstream.
+// ("pas de distribution"…) are typed "distribution" too: downstream they are
+// a distribution-class event whose email differs only in its title.
 func eventType(summary string) string {
 	s := strings.ToLower(strings.TrimSpace(summary))
 	switch {
-	case strings.Contains(s, "pas de distribution"):
-		return TypeOther
 	case strings.Contains(s, "distribution"):
 		return TypeDistribution
 	case strings.Contains(s, "apéro"):
@@ -290,6 +288,24 @@ func eventType(summary string) string {
 	default:
 		return TypeOther
 	}
+}
+
+// isCancellation reports whether the event summary is a cancelled-distribution
+// notice ("pas de distribution"). Such events are typed "distribution": the
+// workflow branches on the canceled field to pick which email to send.
+func isCancellation(summary string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(summary)), "pas de distribution")
+}
+
+// eventTitle returns the email subject title for a distribution-class event:
+// the real one is "🍀 Distribution", a cancellation notice is "⚠️ Pas de
+// distribution". The AMAPOLA brand is deliberately NOT part of the title —
+// the subject renders it right after: "<title> du|ce <date_fr>".
+func eventTitle(summary string) string {
+	if isCancellation(summary) {
+		return "⚠️ Pas de distribution"
+	}
+	return "🍀 Distribution"
 }
 
 func (s *Server) events(ctx context.Context) ([]Event, error) {
@@ -359,12 +375,17 @@ type calendarResponse struct {
 
 // all_day flags all-day (VALUE=DATE) events; timed events are always false.
 // date_fr is the event's local date rendered in French ("mercredi 9
-// décembre", "1er" for the 1st) — the workflow emails render it directly, so
-// the DSL stays simple and readable.
+// décembre", "1er" for the 1st). canceled is true for a cancelled
+// distribution ("⚠️ Pas de distribution", itself typed "distribution"); title
+// is set on distribution-class events only ("🍀 Distribution" or "⚠️ Pas de
+// distribution") — the workflow branches on canceled and renders
+// "title du|ce date_fr", so the DSL stays a simple field read.
 type eventResponse struct {
 	UID         string   `json:"uid"`
 	Summary     string   `json:"summary"`
 	Type        string   `json:"type"`
+	Title       string   `json:"title,omitempty"`
+	Canceled    bool     `json:"canceled"`
 	Start       string   `json:"start,omitempty"`
 	End         string   `json:"end,omitempty"`
 	AllDay      bool     `json:"all_day"`
@@ -378,7 +399,11 @@ func toEventResponse(ev Event, loc *time.Location) eventResponse {
 		Summary:     ev.Summary,
 		Type:        eventType(ev.Summary),
 		AllDay:      ev.AllDay,
+		Canceled:    isCancellation(ev.Summary),
 		Description: DescriptionItems(ev.Description),
+	}
+	if resp.Type == TypeDistribution {
+		resp.Title = eventTitle(ev.Summary)
 	}
 	if !ev.Start.IsZero() {
 		local := ev.Start.In(loc)

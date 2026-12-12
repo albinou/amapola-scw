@@ -95,7 +95,7 @@ func TestHandleRegularDistribution(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 	body := rr.Body.String()
-	for _, removed := range []string{`"cancelled"`, `"double"`} {
+	for _, removed := range []string{`"cancelled"`, `"double"`, `"connector"`} {
 		if strings.Contains(body, removed) {
 			t.Errorf("response contains removed key %s: %s", removed, body)
 		}
@@ -117,6 +117,12 @@ func TestHandleRegularDistribution(t *testing.T) {
 	if ev.AllDay {
 		t.Error("all_day should be false")
 	}
+	if ev.Title != "🍀 Distribution" {
+		t.Errorf("title = %q, want %q", ev.Title, "🍀 Distribution")
+	}
+	if ev.Canceled {
+		t.Error("canceled should be false for a real distribution")
+	}
 	if ev.DateFR != "mercredi 2 décembre" {
 		t.Errorf("date_fr = %q, want %q", ev.DateFR, "mercredi 2 décembre")
 	}
@@ -126,7 +132,7 @@ func TestHandleRegularDistribution(t *testing.T) {
 	}
 }
 
-func TestHandleCancellationTypedOther(t *testing.T) {
+func TestHandleCancellationTypedDistribution(t *testing.T) {
 	cal := &testCalendar{body: readFixture(t)}
 	s := newTestServer(t, cal)
 
@@ -141,8 +147,14 @@ func TestHandleCancellationTypedOther(t *testing.T) {
 	if got := resp.Events[0].UID; got != "cancel-1@google.com" {
 		t.Errorf("uid = %s", got)
 	}
-	if got := resp.Events[0].Type; got != TypeOther {
-		t.Errorf("type = %q, want %q", got, TypeOther)
+	if got := resp.Events[0].Type; got != TypeDistribution {
+		t.Errorf("type = %q, want %q", got, TypeDistribution)
+	}
+	if got := resp.Events[0].Title; got != "⚠️ Pas de distribution" {
+		t.Errorf("title = %q, want %q", got, "⚠️ Pas de distribution")
+	}
+	if !resp.Events[0].Canceled {
+		t.Error("canceled should be true for a cancellation")
 	}
 }
 
@@ -521,7 +533,7 @@ func TestHandleKeywords(t *testing.T) {
 			"multi-atelier-1@google.com",
 			"multi-distribution-1@google.com",
 			"other-pote-1@google.com",
-			"cancel-1@google.com", // ⚠️ cancellation on 2026-12-30, typed other
+			"cancel-1@google.com", // ⚠️ cancellation on 2026-12-30, typed distribution
 		}},
 	}
 

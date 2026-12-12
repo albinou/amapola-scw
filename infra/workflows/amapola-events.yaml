@@ -7,11 +7,13 @@ document:
   summary: |
     Fetches this week's events from the `amapola-events` Serverless Function,
     which returns every event of the period with a `type` (distribution,
-    apéro, visite, atelier or other). The workflow only cares about events of
-    type "distribution": it then emails the configured recipient through the
-    private `amapola-sendmail` Serverless Function, in both cases: a reminder
-    when there IS a distribution and a "no distribution" notice when there is
-    not. The reminder is rendered from the FIRST distribution of the week.
+    apéro, visite, atelier or other) and a `canceled` boolean. The workflow
+    only cares about events of type "distribution": when there is none, it
+    sends no email at all; otherwise it emails the configured recipient
+    through the private `amapola-sendmail` Serverless Function, branching on
+    the FIRST distribution's `canceled` flag — a real distribution gets the
+    "Rendez-vous…" reminder, a cancelled one ("⚠️ Pas de distribution") gets a
+    short notice without the "Rendez-vous…" line.
 
     Note: the Data Orchestrator runtime does not resolve flow-directive
     keywords like `then: end`; every `then` must name a real task, hence the
@@ -29,10 +31,21 @@ do:
   - routeDistribution:
       switch:
         - hasDistribution:
+            # Any distribution-class event (real or cancelled) — else NO email.
             when: '.events | map(select(.type == "distribution")) | length > 0'
-            then: sendDistributionEmail
+            then: routeCancellation
         - default:
-            then: sendNoDistributionEmail
+            then: done
+
+  - routeCancellation:
+      switch:
+        # The FIRST distribution drives the email: real → reminder,
+        # cancelled → short notice. Branch on the function's `canceled` flag.
+        - canceled:
+            when: '.events | map(select(.type == "distribution"))[0].canceled == true'
+            then: sendCancellationEmail
+        - default:
+            then: sendDistributionEmail
 
   - sendDistributionEmail:
       call: serverless_function
@@ -50,10 +63,15 @@ do:
           # no top-level `date`, so the subject uses the FIRST distribution
           # event's own start date.
           #
-          # Each event carries a French `date_fr` ("mercredi 9 décembre", "1er"
-          # for the 1st) computed in Go (functions/amapola-events/frenchdate.go),
-          # so the DSL stays a plain field read — no date formatting in jq.
-          subject: '${ "🍀 Distribution AMAPOLA (" + (.events | map(select(.type == "distribution"))[0]).date_fr + ")" }'
+          # Each distribution-class event carries a French `date_fr`
+          # ("mercredi 9 décembre", "1er" for the 1st), a `title` ("🍀
+          # Distribution" / "⚠️ Pas de distribution") and a `canceled` boolean,
+          # all computed in Go (functions/amapola-events/frenchdate.go and
+          # handler.go), so the DSL stays a plain field read — no wording,
+          # connector or date logic in jq. This task is the REAL distribution
+          # branch (not canceled → "du"); the cancelled branch lives in
+          # sendCancellationEmail.
+          subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " du " + $e.date_fr }'
           body: '${ (.events | map(select(.type == "distribution"))[0]) as $e | ($e.start | split("T")[1] | split("+")[0]
             | .[0:5]) as $time | ["Rendez-vous le \($e.date_fr) à \($time) (\(.timezone)).", "", "Contenu du panier :",
             ($e.description | map("- " + .) | join("\n"))] | join("\n") }'
@@ -63,7 +81,7 @@ do:
         as: '$input + { email: . }'
       then: done
 
-  - sendNoDistributionEmail:
+  - sendCancellationEmail:
       call: serverless_function
       with:
         id: "__SENDMAIL_FUNCTION_ID__"
@@ -72,8 +90,11 @@ do:
         body:
           from: "__SENDMAIL_FROM__"
           to: "__EMAIL_TO__"
-          subject: "AMAPOLA – Pas de distribution"
-          body: "Aucune distribution n'est prévue cette semaine."
+          # "Pas de distribution" branch: subject still renders the event's
+          # French date (via date_fr), but the body must NOT contain the
+          # "Rendez-vous…" line of the real-distribution email.
+          subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " ce " + $e.date_fr }'
+          body: "Aucune distribution prévue cette semaine."
       output:
         as: '$input + { email: . }'
       then: done
