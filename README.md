@@ -533,11 +533,12 @@ do:
     `🍀 Distribution du mercredi 9 décembre` (the AMAPOLA word is not part of
     the title) — and the body renders the
     same event's French date (`date_fr`, computed by the function in Go — no
-    date math in the DSL), its start time and **panier items** from its
+    date math in the DSL), a time slot built from its start/end times
+    (`entre 18h45 et 20h00`) and its **panier items** from its
     `description`:
 
     ```text
-    Rendez-vous le mercredi 9 décembre à 18:45 (Europe/Paris).
+    Rendez-vous mercredi 9 décembre entre 18h45 et 20h00 à la Maison de l'Environnement.
 
     Contenu du panier :
     • 🥬 paniers légumes

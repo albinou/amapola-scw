@@ -89,8 +89,9 @@ Orchestrator workflow that calls the events one.
     range response has no top-level `date`, the subject renders that event's
     `title` + `" du "` + `date_fr` ("🍀 Distribution du mercredi 9
     décembre"), and the body renders that same `date_fr` (the French date,
-    computed by `frenchDate` in `frenchdate.go`), the event's start time and
-    its panier items.
+    computed by `frenchDate` in `frenchdate.go`) between the event's start and
+    end times (`entre 18h45 et 20h00`, `h`-format via small jq slicing) at the
+    hard-coded "à la Maison de l'Environnement", then its panier items.
   - `canceled == true` → `sendCancellationEmail`: subject
     `title` + `" ce "` + `date_fr` ("⚠️ Pas de distribution ce mercredi
     30 décembre"), body a static `Aucune distribution prévue cette

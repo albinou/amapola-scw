@@ -72,8 +72,13 @@ do:
           # branch (not canceled → "du"); the cancelled branch lives in
           # sendCancellationEmail.
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " du " + $e.date_fr }'
+          # The apostrophe of "l'Environnement" is written as jq's \u0027 escape:
+          # DOR's pipeline mangled a literal apostrophe in a single-quoted YAML
+          # scalar into a double quote, ending the jq string ("l"Environnement").
           body: '${ (.events | map(select(.type == "distribution"))[0]) as $e | ($e.start | split("T")[1] | split("+")[0]
-            | .[0:5]) as $time | ["Rendez-vous le \($e.date_fr) à \($time) (\(.timezone)).", "", "Contenu du panier :",
+            | .[0:5] | .[0:2] + "h" + .[3:5]) as $startTime | ($e.end | split("T")[1] | split("+")[0] | .[0:5]
+            | .[0:2] + "h" + .[3:5]) as $endTime | ["Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime)
+            à la Maison de l\u0027Environnement.", "", "Contenu du panier :",
             ($e.description | map("- " + .) | join("\n"))] | join("\n") }'
       # A call's output replaces the workflow data, so merge it back next to
       # the events content instead of losing the GET result.
