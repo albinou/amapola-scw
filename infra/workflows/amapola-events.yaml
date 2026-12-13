@@ -82,7 +82,7 @@ do:
                | ($e.end | split("T")[1] | split("+")[0] | .[0:5] | .[0:2] + "h" + .[3:5]) as $endTime
                | "Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime) à la Maison de l\u0027Environnement."
                  + "\n\n"
-                 + "Contenu du panier :"
+                 + "Contrats livrés cette semaine :"
                  + "\n"
                  + ($e.description | map("- " + .) | join("\n"))
             }
