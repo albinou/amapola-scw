@@ -80,11 +80,14 @@ do:
             ${ (.events | map(select(.type == "distribution"))[0]) as $e
                | ($e.start | split("T")[1] | split("+")[0] | .[0:5] | .[0:2] + "h" + .[3:5]) as $startTime
                | ($e.end | split("T")[1] | split("+")[0] | .[0:5] | .[0:2] + "h" + .[3:5]) as $endTime
-               | "Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime) à la Maison de l\u0027Environnement."
-                 + "\n\n"
-                 + "Contrats livrés cette semaine :"
+               | "Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime) à la Maison de l\u0027Environnement.\n"
                  + "\n"
-                 + ($e.description | map("- " + .) | join("\n"))
+                 + "Contrats livrés cette semaine :\n"
+                 + ($e.description | map("- " + .) | join("\n")) + "\n"
+                 + "\n"
+                 + "-- \n"
+                 + "Le nouveau robot AMAPOLA\n"
+                 + "Je suis encore en cours de développement et je vais m\u0027améliorer. N\u0027hésitez pas à me faire des retours.\n"
             }
       # A call's output replaces the workflow data, so merge it back next to
       # the events content instead of losing the GET result.
@@ -107,6 +110,10 @@ do:
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " ce " + $e.date_fr }'
           body: |-
             Aucune distribution prévue cette semaine.
+
+            -- 
+            Le nouveau robot AMAPOLA
+            Je suis encore en cours de développement et je vais m'améliorer. N'hésitez pas à me faire des retours.
       output:
         as: '$input + { email: . }'
       then: done
