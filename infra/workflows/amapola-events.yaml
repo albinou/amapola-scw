@@ -56,12 +56,12 @@ do:
         body:
           from: "__SENDMAIL_FROM__"
           to: "__EMAIL_TO__"
-          # DOR strict mode evaluates a value only when the WHOLE string is a
-          # `${ ... }` expression. An embedded `${ .date }` inside a larger
-          # string is passed through literally (observed in the test email), so
-          # the entire subject is composed in jq instead. A range response has
-          # no top-level `date`, so the subject uses the FIRST distribution
-          # event's own start date.
+          # DOR strict mode evaluates a value ONLY when the WHOLE string is a
+          # `${ ... }` expression. Embedded `${ ... }` inside a larger string is
+          # passed through literally — confirmed live: the email showed the raw
+          # jq. So the subject and body are each one whole-string expression,
+          # composed in jq. A range response has no top-level `date`, so both
+          # use the FIRST distribution event's own start date.
           #
           # Each distribution-class event carries a French `date_fr`
           # ("mercredi 9 décembre", "1er" for the 1st), a `title` ("🍀
@@ -72,14 +72,20 @@ do:
           # branch (not canceled → "du"); the cancelled branch lives in
           # sendCancellationEmail.
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " du " + $e.date_fr }'
-          # The apostrophe of "l'Environnement" is written as jq's \u0027 escape:
-          # DOR's pipeline mangled a literal apostrophe in a single-quoted YAML
-          # scalar into a double quote, ending the jq string ("l"Environnement").
-          body: '${ (.events | map(select(.type == "distribution"))[0]) as $e | ($e.start | split("T")[1] | split("+")[0]
-            | .[0:5] | .[0:2] + "h" + .[3:5]) as $startTime | ($e.end | split("T")[1] | split("+")[0] | .[0:5]
-            | .[0:2] + "h" + .[3:5]) as $endTime | ["Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime)
-            à la Maison de l\u0027Environnement.", "", "Contenu du panier :",
-            ($e.description | map("- " + .) | join("\n"))] | join("\n") }'
+          # The body is a whole-string expression too, laid out over several
+          # lines for readability (each email line is one "\n"-joined literal).
+          # "l'Environnement"'s apostrophe stays as jq's \u0027 escape (DOR
+          # mangled a literal one before).
+          body: |-
+            ${ (.events | map(select(.type == "distribution"))[0]) as $e
+               | ($e.start | split("T")[1] | split("+")[0] | .[0:5] | .[0:2] + "h" + .[3:5]) as $startTime
+               | ($e.end | split("T")[1] | split("+")[0] | .[0:5] | .[0:2] + "h" + .[3:5]) as $endTime
+               | "Rendez-vous \($e.date_fr) entre \($startTime) et \($endTime) à la Maison de l\u0027Environnement."
+                 + "\n\n"
+                 + "Contenu du panier :"
+                 + "\n"
+                 + ($e.description | map("- " + .) | join("\n"))
+            }
       # A call's output replaces the workflow data, so merge it back next to
       # the events content instead of losing the GET result.
       output:
@@ -99,7 +105,8 @@ do:
           # French date (via date_fr), but the body must NOT contain the
           # "Rendez-vous…" line of the real-distribution email.
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as $e | $e.title + " ce " + $e.date_fr }'
-          body: "Aucune distribution prévue cette semaine."
+          body: |-
+            Aucune distribution prévue cette semaine.
       output:
         as: '$input + { email: . }'
       then: done
