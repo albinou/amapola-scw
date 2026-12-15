@@ -106,6 +106,18 @@ resource "scaleway_dataorchestrator_workflow" "events" {
     email_recipient = var.email_recipient
   }
 
+  # Weekly distribution reminder: every Tuesday at 17:00 Europe/Paris time.
+  # DOR cron schedules accept a schedule + timezone + overlap policy only —
+  # they cannot carry a run-time input payload, so a scheduled run starts with
+  # no input. overlap must be set explicitly: the API defaults it to "forbid"
+  # on read, and the provider would otherwise plan null → "forbid" and fail
+  # with "unexpected new value" after apply.
+  cron_schedule = {
+    schedule            = "0 17 * * 2"
+    timezone_identifier = var.timezone
+    overlap             = "forbid"
+  }
+
   # The DSL is kept as YAML for readability. Data Orchestrator references a
   # function by ID and region, so the placeholders are replaced at plan time.
   # The email recipient is NOT among them: it is supplied as a run-time input
