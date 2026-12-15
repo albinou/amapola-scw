@@ -98,6 +98,14 @@ resource "scaleway_dataorchestrator_workflow" "events" {
   # another region for the functions.
   region = "fr-par"
 
+  # Recipient of the distribution emails, exposed to the workflow definition as
+  # the environment variable `email_recipient`. The DSL is deliberately left
+  # alone: it still takes the recipient from the run-time input, so this env
+  # var is informational for the workflow definition.
+  environment_variables = {
+    email_recipient = var.email_recipient
+  }
+
   # The DSL is kept as YAML for readability. Data Orchestrator references a
   # function by ID and region, so the placeholders are replaced at plan time.
   # The email recipient is NOT among them: it is supplied as a run-time input

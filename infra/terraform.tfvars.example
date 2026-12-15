@@ -8,11 +8,8 @@
 # Required (no default in variables.tf):
 # project_id     = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"  # Scaleway project ID
 # amapola_email  = "amapola@example.org"    # Gmail account: SMTP auth, calendar, From
+# email_recipient = "recipient@example.org" # distribution email recipient, set as the email_recipient workflow env var
 # calendar_url   = "https://example.com/feed.ics"   # the public iCalendar feed (see the AMAPOLA Google Calendar public address)
-#
-# The email recipient is NOT set here: it is a run-time input of the Data
-# Orchestrator workflow, passed as {"email_recipient": "..."} on each manual
-# run (console "Run" dialog / API).
 #
 # SMTP credentials for amapola-sendmail. smtp_password (the Gmail app password)
 # is stored as a Scaleway secret environment variable on the function.
