@@ -13,12 +13,16 @@ Orchestrator workflow that calls the events one.
 - OpenTofu lives in `infra/`; run with `make` or `tofu -chdir=infra ...`.
 - **Non-public values live in `infra/terraform.tfvars`** (gitignored, never
   commit it; see `terraform.tfvars.example`): `project_id`, `amapola_email`,
-  `email_recipient`, `calendar_url`, and `smtp_password`. They have **no
+  `calendar_url`, and `smtp_password`. They have **no
   defaults** in `variables.tf`, so a plan fails loudly if the file is missing.
   Never hardcode them (or any email address or calendar URL) in variables, the
   README, the workflow DSL or commit messages. Do not rename `amapola_email`
   without updating `infra/main.tf` (SMTP_USER env, `__SENDMAIL_FROM__`,
   `calendar_url` variable) and this file.
+- The email recipient is **not** a Terraform variable: the Data Orchestrator
+  workflow takes it as a run-time `email_recipient` input (each manual run must
+  pass `{"email_recipient": "..."}` — console "Run" dialog or API). Keep it
+  out of tfvars and never bake it into the DSL.
 - `amapola-events` has **no compiled-in default calendar**. The feed URL
   (`CALENDAR_URL`) is provided via the `calendar_url` variable in
   `infra/terraform.tfvars` (gitignored) and injected as an env var; local runs
@@ -72,18 +76,23 @@ Orchestrator workflow that calls the events one.
 
 - DSL: `infra/workflows/amapola-events.yaml`. The placeholders
   `__FUNCTION_ID__` / `__FUNCTION_REGION__` (events),
-  `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail),
-  `__SENDMAIL_FROM__` (`var.amapola_email`) and `__EMAIL_TO__`
-  (`var.email_recipient`) are replaced at plan time. DOR wants the bare
-  function UUID; `scaleway_function.id` is `{region}/{uuid}`.
-- Current state (v2.7.1): fetch this week's events (`?date=this-week`; the
+  `__SENDMAIL_FUNCTION_ID__` / `__SENDMAIL_FUNCTION_REGION__` (sendmail), and
+  `__SENDMAIL_FROM__` (`var.amapola_email`) are replaced at plan time. DOR
+  wants the bare function UUID; `scaleway_function.id` is `{region}/{uuid}`.
+- The email recipient is a **run-time input**, not a plan-time placeholder: the
+  workflow declares an `input` schema requiring `email_recipient` (passed as
+  `{"email_recipient": "..."}` on each manual run — console "Run" dialog or
+  API). `getEvents` merges its output (`output.as: '${ $input + . }'`) so the input
+  survives the call; both email tasks send to `${ .email_recipient }`.
+- Current state (v2.8.0): fetch this week's events (`?date=this-week`; the
   function always returns 200, even with `{events: []}` — **no 404 to
   catch**), filter to `type == "distribution"` with jq
   `map(select(.type == "distribution"))`. If there is none, the workflow goes
   straight to `done` — **no email at all**. Otherwise a `routeCancellation`
   switch branches on the **first distribution's `canceled`** value (computed
-  by `isCancellation` in `handler.go`) and emails the configured recipient
-  through the private `amapola-sendmail` (auth is automatic, same project):
+  by `isCancellation` in `handler.go`) and emails the run-time `email_recipient`
+  input through the private `amapola-sendmail` (auth is automatic, same
+  project):
   - `canceled == false` → `sendDistributionEmail`, built from the **first
     distribution of the week** via whole-value `${ }` expressions — since a
     range response has no top-level `date`, the subject renders that event's
@@ -96,7 +105,7 @@ Orchestrator workflow that calls the events one.
     `title` + `" ce "` + `date_fr` ("⚠️ Pas de distribution ce mercredi
     30 décembre"), body a static `Aucune distribution prévue cette
     semaine.` — **no "Rendez-vous…" line**. Each
-  email task uses task-level `output.as` (`$input + { email: . }`) so the
+  email task uses task-level `output.as` (`${ $input + { email: . } }`) so the
   events response (`from`/`to`/`timezone`/`events`) is preserved and recorded
   next to the mail result; both terminate on a `done` marker.
 - DOR supports only `fr-par`; the workflow definition is created there even if
@@ -114,6 +123,9 @@ Orchestrator workflow that calls the events one.
   a larger string is passed through literally (observed in a real email).
   Compose interpolated strings whole in jq — see the workflow `subject`, which
   is built entirely in one `${ }` expression (`infra/workflows/amapola-events.yaml`).
+  This applies to `output.as` too: a bare `as: '$input + .'` came through as
+  the literal string (breaking the next task), so `as` must also be a whole
+  `${ ... }` expression (`as: '${ $input + . }'`).
 
 ## API contract (`functions/amapola-sendmail`)
 

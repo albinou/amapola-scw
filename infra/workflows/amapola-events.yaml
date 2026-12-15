@@ -2,14 +2,15 @@ document:
   dsl: '1.0.3'
   namespace: amapola
   name: amapola-events
-  version: '2.7.1'
+  version: '2.8.0'
   title: AMAPOLA events
   summary: |
     Fetches this week's events from the `amapola-events` Serverless Function,
     which returns every event of the period with a `type` (distribution,
     apéro, visite, atelier or other) and a `canceled` boolean. The workflow
     only cares about events of type "distribution": when there is none, it
-    sends no email at all; otherwise it emails the configured recipient
+    sends no email at all; otherwise it emails the run-time input recipient
+    (`email_recipient`, passed as `{"email_recipient": "..."}` on each run)
     through the private `amapola-sendmail` Serverless Function, branching on
     the FIRST distribution's `canceled` flag — a real distribution gets the
     "Rendez-vous…" reminder, a cancelled one ("⚠️ Pas de distribution") gets a
@@ -18,6 +19,22 @@ document:
     Note: the Data Orchestrator runtime does not resolve flow-directive
     keywords like `then: end`; every `then` must name a real task, hence the
     terminal `done` task.
+
+# The recipient is a run-time input: each manual run supplies it as
+# {"email_recipient": "..."}. It is NOT baked into the DSL at plan time, so
+# a run without it fails validation upfront instead of emailing a stale address.
+input:
+  schema:
+    format: json
+    document:
+      type: object
+      properties:
+        email_recipient:
+          type: string
+          format: email
+      required:
+        - email_recipient
+
 do:
   - getEvents:
       call: serverless_function
@@ -27,6 +44,13 @@ do:
         method: GET
         query:
           date: "this-week"
+      # A call's output replaces the workflow data, which would drop the
+      # run-time `email_recipient` input before the email tasks read it —
+      # so merge the events content back next to it instead. Strict mode
+      # requires the whole value to be a `${ ... }` expression (a bare
+      # `as` string is passed through literally — seen live).
+      output:
+        as: '${ $input + . }'
 
   - routeDistribution:
       switch:
@@ -55,7 +79,7 @@ do:
         method: POST
         body:
           from: "__SENDMAIL_FROM__"
-          to: "__EMAIL_TO__"
+          to: '${ .email_recipient }'
           # DOR strict mode evaluates a value ONLY when the WHOLE string is a
           # `${ ... }` expression. Embedded `${ ... }` inside a larger string is
           # passed through literally — confirmed live: the email showed the raw
@@ -90,9 +114,10 @@ do:
                  + "Je suis encore en cours de développement et je vais m\u0027améliorer. N\u0027hésitez pas à me faire des retours.\n"
             }
       # A call's output replaces the workflow data, so merge it back next to
-      # the events content instead of losing the GET result.
+      # the events content instead of losing the GET result. Strict mode
+      # again: the whole value must be a `${ ... }` expression.
       output:
-        as: '$input + { email: . }'
+        as: '${ $input + { email: . } }'
       then: done
 
   - sendCancellationEmail:
@@ -103,7 +128,7 @@ do:
         method: POST
         body:
           from: "__SENDMAIL_FROM__"
-          to: "__EMAIL_TO__"
+          to: '${ .email_recipient }'
           # "Pas de distribution" branch: subject still renders the event's
           # French date (via date_fr), but the body must NOT contain the
           # "Rendez-vous…" line of the real-distribution email.
@@ -115,7 +140,7 @@ do:
             Le nouveau robot AMAPOLA
             Je suis encore en cours de développement et je vais m'améliorer. N'hésitez pas à me faire des retours.
       output:
-        as: '$input + { email: . }'
+        as: '${ $input + { email: . } }'
       then: done
 
   - done:

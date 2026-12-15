@@ -92,7 +92,7 @@ resource "scaleway_function" "functions" {
 
 resource "scaleway_dataorchestrator_workflow" "events" {
   name        = "amapola-events"
-  description = "Fetch today's events from the amapola-events function and email the configured recipient about distributions."
+  description = "Fetch today's events from the amapola-events function and email the run-time email_recipient input about distributions."
 
   # Data Orchestrator only supports fr-par for now, while var.region may target
   # another region for the functions.
@@ -100,29 +100,27 @@ resource "scaleway_dataorchestrator_workflow" "events" {
 
   # The DSL is kept as YAML for readability. Data Orchestrator references a
   # function by ID and region, so the placeholders are replaced at plan time.
+  # The email recipient is NOT among them: it is supplied as a run-time input
+  # (`email_recipient`) to each workflow run.
   workflow_dsl = replace(
     replace(
       replace(
         replace(
           replace(
-            replace(
-              file("${path.module}/workflows/amapola-events.yaml"),
-              "__FUNCTION_ID__",
-              local.events_function_id,
-            ),
-            "__FUNCTION_REGION__",
-            var.region,
+            file("${path.module}/workflows/amapola-events.yaml"),
+            "__FUNCTION_ID__",
+            local.events_function_id,
           ),
-          "__SENDMAIL_FUNCTION_ID__",
-          local.sendmail_function_id,
+          "__FUNCTION_REGION__",
+          var.region,
         ),
-        "__SENDMAIL_FUNCTION_REGION__",
-        var.region,
+        "__SENDMAIL_FUNCTION_ID__",
+        local.sendmail_function_id,
       ),
-      "__SENDMAIL_FROM__",
-      var.amapola_email,
+      "__SENDMAIL_FUNCTION_REGION__",
+      var.region,
     ),
-    "__EMAIL_TO__",
-    var.email_recipient,
+    "__SENDMAIL_FROM__",
+    var.amapola_email,
   )
 }

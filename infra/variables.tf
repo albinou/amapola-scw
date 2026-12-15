@@ -65,11 +65,6 @@ variable "amapola_email" {
   type        = string
 }
 
-variable "email_recipient" {
-  description = "Recipient of the daily distribution emails sent by the Data Orchestrator workflow. No default: set in terraform.tfvars (gitignored)."
-  type        = string
-}
-
 variable "smtp_password" {
   description = "Gmail app password for amapola_email. Stored as a Scaleway secret environment variable on amapola-sendmail."
   type        = string

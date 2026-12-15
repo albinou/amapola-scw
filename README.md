@@ -357,11 +357,15 @@ so structural DSL errors fail before `tofu` runs instead of at `apply` time.
 The `archive_file` data source builds `infra/.build/amapola-events.zip` during
 plan, and the function is deployed when `zip_hash` changes.
 
-`project_id`, `amapola_email`, `email_recipient` and `calendar_url` have **no
-defaults** (and `smtp_password` none either when set): they must be provided in
+`project_id`, `amapola_email` and `calendar_url` have **no defaults** (and
+`smtp_password` none either when set): they must be provided in
 `infra/terraform.tfvars` — copy `infra/terraform.tfvars.example` and fill in the
 values before `make apply`. The file is gitignored, so those values (including
 the calendar feed URL) never land in the repository.
+
+The email **recipient** is *not* a Terraform variable: the Data Orchestrator
+workflow receives it as a run-time `email_recipient` input, so each manual run
+passes it (see [Data Orchestrator workflow](#data-orchestrator-workflow)).
 
 Show the URL:
 
@@ -435,6 +439,19 @@ that calls both functions and returns the events content. It is managed by the
 > strings here; the API still checks them at `apply` time.
 
 ```yaml
+# The workflow input requires an email_recipient, passed as
+# {"email_recipient": "..."} on each manual run — it is not baked in.
+input:
+  schema:
+    format: json
+    document:
+      type: object
+      properties:
+        email_recipient:
+          type: string
+          format: email
+      required: [email_recipient]
+
 do:
   - getEvents:
       - fetchEvents:
@@ -472,14 +489,14 @@ do:
         method: POST
         body:
           from: "__SENDMAIL_FROM__"
-          to: "__EMAIL_TO__"
+          to: '${ .email_recipient }'
           # whole ${ } expression — DOR does not interpolate ${...} embedded
           # inside a larger string
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as
             $e | $e.title + " du " + $e.date_fr }'
           body: '${ (.events | map(select(.type == "distribution")))[0] ... }'
       output:
-        as: '$input + { email: . }'
+        as: '${ $input + { email: . } }'
       then: done
 
   - sendCancellationEmail:
@@ -490,13 +507,13 @@ do:
         method: POST
         body:
           from: "__SENDMAIL_FROM__"
-          to: "__EMAIL_TO__"
+          to: '${ .email_recipient }'
           # body must NOT carry the "Rendez-vous…" line of a real distribution
           subject: '${ (.events | map(select(.type == "distribution"))[0]) as
             $e | $e.title + " ce " + $e.date_fr }'
           body: "Aucune distribution prévue cette semaine."
       output:
-        as: '$input + { email: . }'
+        as: '${ $input + { email: . } }'
       then: done
 
   - done:
@@ -506,7 +523,7 @@ do:
 
 > **Two emails, or none.** A `serverless_function` call's output
 > *replaces* the workflow data, so each email task merges its result back with
-> `output.as` (`$input + { email: . }`) and the events content survives in
+> `output.as` (`${ $input + { email: . } }`) and the events content survives in
 > the output. When the week has a distribution-class event, one of the two
 > email tasks runs (real vs cancelled); when it has none, no email is sent.
 
@@ -525,7 +542,8 @@ do:
   on a period with no events, so the previous catch clause is gone.
 - **An email goes out exactly when a distribution exists** — real or
   cancelled — and a second `switch` (`routeCancellation`) on the **first
-  distribution's `canceled`** flag chooses its flavor:
+  distribution's `canceled`** flag chooses its flavor. The email is sent to the
+  run-time `email_recipient` input:
   - **Real distribution week** → `sendDistributionEmail`. The subject and
     body are composed at runtime from the event data via whole-value `${ }`
     expressions. The response of a range has no top-level `date`, so the
@@ -553,11 +571,13 @@ do:
 
   - **No distribution at all** → no email: `routeDistribution`'s `default`
     goes straight to `done`.
-- **Events content recorded.** Both email tasks use `output.as` to keep
-  the GET response (`from`/`to`, `timezone`, `events`) in the final output
-  next to `email: {"status":"ok"}` and `status: "done"`; on a
-  no-distribution week no email task runs and the output is
-  `{events: [...], status: "done"}`.
+- **Events content recorded.** `getEvents` merges its response into the
+  run-time input (`output.as: '${ $input + . }'`), so the input's `email_recipient`
+  stays alongside the GET response (`from`/`to`, `timezone`, `events`). Both
+  email tasks then use `output.as` to keep that in the final output next to
+  `email: {"status":"ok"}` and `status: "done"`; on a no-distribution week no
+  email task runs and the output is `{email_recipient: ..., events: [...],
+  status: "done"}`.
 - **`then` must name a task.** Never use a flow-directive keyword like `end`;
   the DOR runtime reports `flow directive target not found`. Add a terminal
   task instead.
@@ -570,12 +590,22 @@ do:
 - **502 is not caught.** A calendar fetch failure still fails the workflow, and
   so does an email delivery failure.
 
-The `id`, `region`, `__SENDMAIL_FROM__` and `__EMAIL_TO__` placeholders are
-replaced at plan time with each function's bare UUID (the Terraform `id`
-attribute is `{region}/{uuid}`), `var.region`, `var.amapola_email` and
-`var.email_recipient`. The workflow definition itself is created in `fr-par`,
-the only region Data Orchestrator supports at the moment, while the functions
-may live in another region.
+The `id`, `region` and `__SENDMAIL_FROM__` placeholders are replaced at plan
+time with each function's bare UUID (the Terraform `id` attribute is
+`{region}/{uuid}`), `var.region` and `var.amapola_email`. The email recipient is
+**not** baked in: the workflow declares an `input` schema requiring an
+`email_recipient` string, so every run must provide it. Run it manually from the
+console (the "Run" dialog asks for the input) or via the API, passing
+`{"email_recipient": "recipient@example.org"}` — with that schema, a run without
+a recipient fails upfront instead of emailing a stale address. `getEvents`
+merges its response back into the input (`output.as: '${ $input + . }'`) so the
+recipient survives the call; both email tasks send to `${ .email_recipient }`.
+
+The workflow definition itself is created in `fr-par`, the only region Data
+Orchestrator supports at the moment, while the functions may live in another
+region. Note that a `cron_schedule` can only set a schedule and timezone — it
+cannot provide a run-time input — so scheduled runs would have no recipient to
+send to (the actual AMAPOLA run is triggered manually with the input).
 
 Show the IDs:
 
